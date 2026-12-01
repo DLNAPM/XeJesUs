@@ -96,6 +96,12 @@ async function safeFetchJson<T>(url: string, init?: RequestInit, retries = 2): P
   return parsed as T;
 }
 
+let scholarTtsAuthBlockedUntil = 0;
+
+export function isScholarTtsAuthBlocked(): boolean {
+  return Date.now() < scholarTtsAuthBlockedUntil;
+}
+
 /**
  * Direct binary/blob fetcher for Gemini Scholar TTS
  * Uses native streaming audio/wav to avoid massive JSON base64 payloads and parsing errors.
@@ -105,6 +111,10 @@ export async function fetchScholarAudioBlob(
   personaName: string,
   gender: 'male' | 'female'
 ): Promise<Blob | null> {
+  if (isScholarTtsAuthBlocked()) {
+    return null;
+  }
+
   const cleanText = text
     .replace(/\bSpeak clearly and reverently (?:like|as|in the style of)?\s*[^:.\n]*[:.]?\s*/gi, '')
     .replace(/\bSpeak (?:clearly|reverently|solemnly)\b[^:.\n]*[:.]\s*/gi, '')
@@ -131,7 +141,16 @@ export async function fetchScholarAudioBlob(
     });
 
     if (!response.ok) {
-      console.warn(`Gemini TTS endpoint returned HTTP ${response.status}`);
+      let detail = '';
+      try {
+        const errJson = await response.json();
+        detail = errJson?.error ? `: ${String(errJson.error).slice(0, 220)}` : '';
+      } catch {}
+      console.warn(`Gemini TTS endpoint returned HTTP ${response.status}${detail}`);
+      if (response.status === 401 || response.status === 403) {
+        // Don't keep retrying a disabled/invalid server API key; fall back to browser voice for 60s
+        scholarTtsAuthBlockedUntil = Date.now() + 60_000;
+      }
       return null;
     }
 

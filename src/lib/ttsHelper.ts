@@ -1,5 +1,5 @@
 import { UserProfile } from '../types';
-import { fetchScholarAudioBlob } from '../services/geminiService';
+import { fetchScholarAudioBlob, isScholarTtsAuthBlocked } from '../services/geminiService';
 import { isFemalePreset } from './scholarVoices';
 
 export interface ScholarSpeechState {
@@ -480,9 +480,15 @@ function speakWithBrowserFallback(
     return;
   }
 
+  let didCancel = false;
   try {
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.resume();
+    if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+      window.speechSynthesis.cancel();
+      didCancel = true;
+    }
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
   } catch (_) {}
 
   const utterance = new SpeechSynthesisUtterance(cleanText);
@@ -598,7 +604,22 @@ function speakWithBrowserFallback(
     notifySubscribers(getCurrentProgressState());
   };
 
-  window.speechSynthesis.speak(utterance);
+  const triggerSpeak = () => {
+    if (playbackId !== activePlaybackId) return;
+    try {
+      window.speechSynthesis.speak(utterance);
+    } catch (err) {
+      console.warn('Browser speechSynthesis.speak error:', err);
+      options?.onError?.(err);
+    }
+  };
+
+  if (didCancel) {
+    // Avoid Chromium race where speak() immediately after cancel() is silently dropped
+    setTimeout(triggerSpeak, 60);
+  } else {
+    triggerSpeak();
+  }
 }
 
 function fetchSessionChunk(session: ActiveSession, index: number): Promise<ChunkAudioData | null> {
@@ -608,8 +629,8 @@ function fetchSessionChunk(session: ActiveSession, index: number): Promise<Chunk
     const promise = (async () => {
       try {
         let wavBlob = await fetchScholarAudioBlob(session.chunks[index], session.personaName, session.gender);
-        if (!wavBlob) {
-          await new Promise((r) => setTimeout(r, 500));
+        if (!wavBlob && !isScholarTtsAuthBlocked()) {
+          await new Promise((r) => setTimeout(r, 400));
           if (activePlaybackId !== thisPlaybackId) return null;
           wavBlob = await fetchScholarAudioBlob(session.chunks[index], session.personaName, session.gender);
         }
@@ -839,12 +860,19 @@ export function speakWithScholarVoice(
   }
   currentAudio = unlockedAudio;
 
+  // Warm up browser speech synthesis voices synchronously inside the click gesture
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.getVoices();
+    } catch (_) {}
+  }
+
   const session: ActiveSession = {
     playbackId: thisPlaybackId,
     rawText: text,
     personaName,
     gender: genderToUse,
-    isBrowserFallback: profile?.scholarsVoicesEnabled === false,
+    isBrowserFallback: profile?.scholarsVoicesEnabled === false || isScholarTtsAuthBlocked(),
     usingWebAudio: false,
     chunks,
     chunkDurations: initialDurations,

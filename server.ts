@@ -103,6 +103,66 @@ function getAi(): GoogleGenAI {
   });
 }
 
+// Parse Google GenAI error messages (which often arrive as JSON-encoded strings)
+// and detect non-retryable API key / service account authentication failures.
+function parseGeminiError(err: any): { status: number; message: string; isAuthError: boolean } {
+  const rawMessage = String(err?.message || err || 'Unknown Gemini API error');
+  let status = Number(err?.status || err?.code || 0);
+  let extractedMessage = rawMessage;
+  let errorReason = '';
+
+  try {
+    const parsed = JSON.parse(rawMessage);
+    if (parsed?.error) {
+      if (parsed.error.code && !status) status = Number(parsed.error.code);
+      if (parsed.error.message) extractedMessage = String(parsed.error.message);
+      if (Array.isArray(parsed.error.details)) {
+        const info = parsed.error.details.find((d: any) => d?.reason);
+        if (info?.reason) errorReason = String(info.reason);
+      }
+    }
+  } catch {
+    // Raw message is plain text
+  }
+
+  const combined = `${extractedMessage} ${errorReason} ${rawMessage}`.toLowerCase();
+  const isAuthError =
+    status === 401 ||
+    status === 403 ||
+    combined.includes('unauthenticated') ||
+    combined.includes('api_key_invalid') ||
+    combined.includes('api key not valid') ||
+    combined.includes('account_state_invalid') ||
+    combined.includes('bound service account is deleted or disabled') ||
+    combined.includes('permission_denied');
+
+  if (isAuthError) {
+    return {
+      status: status === 403 ? 403 : 401,
+      isAuthError: true,
+      message: `Gemini API key error (${status || 401}): ${extractedMessage}. Please update GEMINI_API_KEY on the server with an active Google AI Studio API key.`,
+    };
+  }
+
+  return {
+    status: status >= 400 && status < 600 ? status : 500,
+    isAuthError: false,
+    message: extractedMessage,
+  };
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const err: any = new Error(`${label} timed out after ${ms}ms`);
+      err.status = 504;
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
+}
+
 // Helper to execute generation with automatic multi-tier resilience fallback
 async function generateWithFallback(options: {
   contents: any;
@@ -114,36 +174,59 @@ async function generateWithFallback(options: {
   const fallbackModel = 'gemini-3.1-flash-lite';
 
   try {
-    return await ai.models.generateContent({
-      model: primaryModel,
-      contents: options.contents,
-      config: options.config,
-    });
+    return await withTimeout(
+      ai.models.generateContent({
+        model: primaryModel,
+        contents: options.contents,
+        config: options.config,
+      }),
+      18000,
+      primaryModel
+    );
   } catch (err: any) {
-    const errMsg = String(err?.message || '');
-    console.warn(`Primary generation with ${primaryModel} failed: ${errMsg.slice(0, 150)}`);
+    const parsed1 = parseGeminiError(err);
+    if (parsed1.isAuthError) {
+      const authErr: any = new Error(parsed1.message);
+      authErr.status = parsed1.status;
+      throw authErr;
+    }
+    console.warn(`Primary generation with ${primaryModel} failed: ${parsed1.message.slice(0, 150)}`);
 
-    // Tier 2: Try fallback model (gemini-3.1-flash-lite) with tools removed if search quota exceeded
+    // Tier 2: Try fallback model (gemini-3.1-flash-lite) with tools & thinkingConfig stripped
     try {
       const fallbackConfig = options.config ? { ...options.config } : undefined;
-      if (fallbackConfig && fallbackConfig.tools) {
-        // Strip search tools on fallback to avoid search quota exhaustion
-        delete fallbackConfig.tools;
+      if (fallbackConfig) {
+        if (fallbackConfig.tools) delete fallbackConfig.tools;
+        if (fallbackConfig.thinkingConfig) delete fallbackConfig.thinkingConfig;
       }
 
-      return await ai.models.generateContent({
-        model: fallbackModel,
-        contents: options.contents,
-        config: fallbackConfig,
-      });
+      return await withTimeout(
+        ai.models.generateContent({
+          model: fallbackModel,
+          contents: options.contents,
+          config: fallbackConfig,
+        }),
+        15000,
+        fallbackModel
+      );
     } catch (err2: any) {
-      console.warn(`Fallback generation with ${fallbackModel} failed: ${String(err2?.message || '').slice(0, 150)}`);
-      
+      const parsed2 = parseGeminiError(err2);
+      if (parsed2.isAuthError) {
+        const authErr: any = new Error(parsed2.message);
+        authErr.status = parsed2.status;
+        throw authErr;
+      }
+      console.warn(`Fallback generation with ${fallbackModel} failed: ${parsed2.message.slice(0, 150)}`);
+
       // Tier 3: Simplest configuration fallback without responseSchema
-      return await ai.models.generateContent({
-        model: fallbackModel,
-        contents: options.contents,
-      });
+      return await withTimeout(
+        ai.models.generateContent({
+          model: fallbackModel,
+          contents: options.contents,
+        }),
+        15000,
+        `${fallbackModel}-simple`
+      );
     }
   }
 }
@@ -671,50 +754,75 @@ app.post('/api/gemini/tts', async (req, res) => {
 
     let base64Audio = '';
     let lastTtsError = '';
+    let lastTtsStatus = 503;
+    let isAuthFailure = false;
 
     // Primary: gemini-3.8-flash-lite-tts (high-efficiency, low-latency default TTS model)
-    for (let attempt = 1; attempt <= 2 && !base64Audio; attempt++) {
+    for (let attempt = 1; attempt <= 2 && !base64Audio && !isAuthFailure; attempt++) {
       try {
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash-lite-tts',
-          contents: attempt === 1 ? structuredContents : styledText,
-          config: {
-            responseModalities: [Modality.AUDIO],
-            speechConfig,
-          },
-        });
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model: 'gemini-3.8-flash-lite-tts',
+            contents: attempt === 1 ? structuredContents : styledText,
+            config: {
+              responseModalities: [Modality.AUDIO],
+              speechConfig,
+            },
+          }),
+          12000,
+          `gemini-3.8-flash-lite-tts#${attempt}`
+        );
         base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data || '';
       } catch (err1: any) {
-        lastTtsError = String(err1?.message || err1 || '');
+        const parsed = parseGeminiError(err1);
+        lastTtsError = parsed.message;
+        if (parsed.isAuthError) {
+          isAuthFailure = true;
+          lastTtsStatus = parsed.status;
+          console.error('TTS fatal auth/API key error:', parsed.message);
+          break;
+        }
         if (attempt === 1) {
-          await new Promise((r) => setTimeout(r, 400));
+          await new Promise((r) => setTimeout(r, 300));
         } else {
           console.warn('TTS gemini-3.8-flash-lite-tts notice:', lastTtsError.slice(0, 180));
         }
       }
     }
 
-    // Secondary: gemini-3.8-flash-tts fallback
-    for (let attempt = 1; attempt <= 2 && !base64Audio; attempt++) {
+    // Secondary: gemini-3.8-flash-tts fallback (skip if API key itself is invalid/disabled)
+    for (let attempt = 1; attempt <= 2 && !base64Audio && !isAuthFailure; attempt++) {
       try {
-        const response2 = await ai.models.generateContent({
-          model: 'gemini-3.8-flash-tts',
-          contents: attempt === 1 ? structuredContents : styledText,
-          config: {
-            responseModalities: [Modality.AUDIO],
-            speechConfig,
-          },
-        });
+        const response2 = await withTimeout(
+          ai.models.generateContent({
+            model: 'gemini-3.8-flash-tts',
+            contents: attempt === 1 ? structuredContents : styledText,
+            config: {
+              responseModalities: [Modality.AUDIO],
+              speechConfig,
+            },
+          }),
+          12000,
+          `gemini-3.8-flash-tts#${attempt}`
+        );
         base64Audio = response2.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data || '';
       } catch (err2: any) {
-        lastTtsError = String(err2?.message || err2 || '');
+        const parsed = parseGeminiError(err2);
+        lastTtsError = parsed.message;
+        if (parsed.isAuthError) {
+          isAuthFailure = true;
+          lastTtsStatus = parsed.status;
+          console.error('TTS fallback fatal auth/API key error:', parsed.message);
+          break;
+        }
         console.warn(`TTS Fallback (gemini-3.8-flash-tts attempt ${attempt}) notice:`, lastTtsError.slice(0, 180));
       }
     }
 
     if (!base64Audio) {
-      return res.status(503).json({
+      return res.status(isAuthFailure ? lastTtsStatus : 503).json({
         error: lastTtsError || 'TTS service momentarily unavailable, please fallback to browser speech',
+        code: isAuthFailure ? 'API_KEY_ERROR' : 'TTS_UNAVAILABLE',
       });
     }
 
@@ -809,44 +917,40 @@ Guidelines:
 
     const ai = getAi();
     let replyText = '';
-    let lastError: any = null;
+    let lastParsedError: { status: number; message: string; isAuthError: boolean } | null = null;
 
-    // Attempt 1: gemini-4-hydrogen with Google Search grounding (fast low thinking)
+    // Only engage Google Search grounding when the pilgrim asks about current events / modern news
+    // so standard biblical questions answer quickly without search tool latency.
+    const needsWebSearch = /\b(today|current|news|recent|latest|2024|2025|2026|world events|happening now|modern politics|election|war in)\b/i.test(trimmedMessage);
+
+    // Attempt 1: gemini-4-hydrogen (with Google Search grounding only when relevant)
     try {
+      const chatConfig: any = {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      };
+      if (needsWebSearch) {
+        chatConfig.tools = [{ googleSearch: {} }];
+      }
+
       const chat = ai.chats.create({
         model: 'gemini-4-hydrogen',
-        config: {
-          systemInstruction,
-          tools: [{ googleSearch: {} }],
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
+        config: chatConfig,
         history: normalizedHistory,
       });
 
-      const result = await chat.sendMessage({ message: trimmedMessage });
+      const result = await withTimeout(
+        chat.sendMessage({ message: trimmedMessage }),
+        15000,
+        'chat-gemini-4-hydrogen'
+      );
       replyText = (result.text || '').trim();
     } catch (err1: any) {
-      lastError = err1;
-      console.warn('Chat attempt 1 (gemini-4-hydrogen with search) error:', String(err1?.message || '').slice(0, 180));
+      lastParsedError = parseGeminiError(err1);
+      console.warn('Chat attempt 1 (gemini-4-hydrogen) error:', lastParsedError.message.slice(0, 180));
 
-      // Attempt 2: gemini-4-hydrogen without search tool
-      try {
-        const chatFallback = ai.chats.create({
-          model: 'gemini-4-hydrogen',
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          },
-          history: normalizedHistory,
-        });
-
-        const result2 = await chatFallback.sendMessage({ message: trimmedMessage });
-        replyText = (result2.text || '').trim();
-      } catch (err2: any) {
-        lastError = err2;
-        console.warn('Chat attempt 2 (gemini-4-hydrogen chat) error:', String(err2?.message || '').slice(0, 180));
-
-        // Attempt 3: gemini-3.1-flash-lite multi-turn chat
+      if (!lastParsedError.isAuthError) {
+        // Attempt 2: gemini-3.1-flash-lite multi-turn chat (fast, reliable fallback)
         try {
           const chatLite = ai.chats.create({
             model: 'gemini-3.1-flash-lite',
@@ -855,43 +959,56 @@ Guidelines:
             },
             history: normalizedHistory,
           });
-          const result3 = await chatLite.sendMessage({ message: trimmedMessage });
-          replyText = (result3.text || '').trim();
-        } catch (err3: any) {
-          lastError = err3;
-          console.warn('Chat attempt 3 (gemini-3.1-flash-lite chat) error:', String(err3?.message || '').slice(0, 180));
+          const result2 = await withTimeout(
+            chatLite.sendMessage({ message: trimmedMessage }),
+            15000,
+            'chat-gemini-3.1-flash-lite'
+          );
+          replyText = (result2.text || '').trim();
+        } catch (err2: any) {
+          lastParsedError = parseGeminiError(err2);
+          console.warn('Chat attempt 2 (gemini-3.1-flash-lite chat) error:', lastParsedError.message.slice(0, 180));
 
-          // Attempt 4: single-turn generateContent with transcript context
-          try {
-            const transcript = normalizedHistory
-              .slice(-6)
-              .map((h) => `${h.role === 'user' ? 'Pilgrim' : 'Sanctuary Scholar'}: ${h.parts[0].text}`)
-              .join('\n\n');
-            const fullPrompt = transcript
-              ? `${transcript}\n\nPilgrim: ${trimmedMessage}`
-              : trimmedMessage;
+          if (!lastParsedError.isAuthError) {
+            // Attempt 3: single-turn generateContent with transcript context
+            try {
+              const transcript = normalizedHistory
+                .slice(-6)
+                .map((h) => `${h.role === 'user' ? 'Pilgrim' : 'Sanctuary Scholar'}: ${h.parts[0].text}`)
+                .join('\n\n');
+              const fullPrompt = transcript
+                ? `${transcript}\n\nPilgrim: ${trimmedMessage}`
+                : trimmedMessage;
 
-            const result4 = await ai.models.generateContent({
-              model: 'gemini-3.1-flash-lite',
-              contents: fullPrompt,
-              config: {
-                systemInstruction,
-              },
-            });
-            replyText = (result4.text || '').trim();
-          } catch (err4: any) {
-            lastError = err4;
-            console.warn('Chat attempt 4 (gemini-3.1-flash-lite single turn) error:', String(err4?.message || '').slice(0, 180));
+              const result3 = await withTimeout(
+                ai.models.generateContent({
+                  model: 'gemini-3.1-flash-lite',
+                  contents: fullPrompt,
+                  config: {
+                    systemInstruction,
+                  },
+                }),
+                15000,
+                'chat-single-turn'
+              );
+              replyText = (result3.text || '').trim();
+            } catch (err3: any) {
+              lastParsedError = parseGeminiError(err3);
+              console.warn('Chat attempt 3 (gemini-3.1-flash-lite single turn) error:', lastParsedError.message.slice(0, 180));
+            }
           }
         }
       }
     }
 
     if (!replyText) {
-      const status = lastError?.status && lastError.status >= 400 && lastError.status < 600 ? lastError.status : 502;
+      const status = lastParsedError?.status && lastParsedError.status >= 400 && lastParsedError.status < 600
+        ? lastParsedError.status
+        : 502;
       return res.status(status).json({
-        error: lastError?.message || 'Sanctuary Scholar could not generate a response right now. Please try again.',
+        error: lastParsedError?.message || 'Sanctuary Scholar could not generate a response right now. Please try again.',
         status,
+        code: lastParsedError?.isAuthError ? 'API_KEY_ERROR' : 'CHAT_UNAVAILABLE',
       });
     }
 
@@ -899,10 +1016,11 @@ Guidelines:
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({ text: replyText });
   } catch (error: any) {
-    console.error('Server Chat Error:', error);
-    res.status(500).json({
-      error: error?.message || 'Failed to communicate with Sanctuary Scholar',
-      status: error?.status,
+    const parsed = parseGeminiError(error);
+    console.error('Server Chat Error:', parsed.message);
+    res.status(parsed.status).json({
+      error: parsed.message || 'Failed to communicate with Sanctuary Scholar',
+      status: parsed.status,
     });
   }
 });
