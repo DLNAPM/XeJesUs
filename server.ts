@@ -4,7 +4,7 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
-import { GoogleGenAI, Type, Modality } from '@google/genai';
+import { GoogleGenAI, Type, Modality, ThinkingLevel } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -86,7 +86,7 @@ app.get('/api/image-proxy', async (req, res) => {
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Shared Gemini instance on the server
+// Shared Gemini instance on the server (v1beta required for TTS speechConfig/speechMetadata & latest models)
 function getAi(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -94,6 +94,7 @@ function getAi(): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
+    apiVersion: 'v1beta',
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -109,7 +110,7 @@ async function generateWithFallback(options: {
   preferredModel?: string;
 }) {
   const ai = getAi();
-  const primaryModel = options.preferredModel || 'gemini-3.8-flash';
+  const primaryModel = options.preferredModel || 'gemini-4-hydrogen';
   const fallbackModel = 'gemini-3.1-flash-lite';
 
   try {
@@ -386,7 +387,10 @@ app.post('/api/gemini/define', async (req, res) => {
 
     const response = await generateWithFallback({
       contents: prompt,
-      preferredModel: 'gemini-3.8-flash',
+      preferredModel: 'gemini-4-hydrogen',
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
     });
 
     const definition = (response.text || '').trim();
@@ -454,9 +458,7 @@ app.post('/api/gemini/subject-search', async (req, res) => {
   }
 });
 
-function pcmToWavBuffer(pcmBuffer: Buffer, sampleRate = 24000): Buffer {
-  const numChannels = 1;
-  const bitsPerSample = 16;
+function pcmToWavBuffer(pcmBuffer: Buffer, sampleRate = 24000, numChannels = 1, bitsPerSample = 16): Buffer {
   const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
   const blockAlign = (numChannels * bitsPerSample) / 8;
   const dataSize = pcmBuffer.length;
@@ -476,14 +478,56 @@ function pcmToWavBuffer(pcmBuffer: Buffer, sampleRate = 24000): Buffer {
   header.writeUInt16LE(blockAlign, 32);
   header.writeUInt16LE(bitsPerSample, 34);
   header.write('data', 36);
+  header.writeUInt32LE(dataSize, 40);
   return Buffer.concat([header, pcmBuffer]);
 }
 
-function ensureWavBuffer(audioBuffer: Buffer, sampleRate = 24000): Buffer {
-  if (audioBuffer.length >= 4 && audioBuffer.subarray(0, 4).toString('ascii') === 'RIFF') {
+// Rebuilds a clean canonical 44-byte RIFF/WAVE PCM buffer (strips trailing C2PA/JUMBF chunks
+// that can confuse Safari/iOS/mobile audio decoders and skew duration calculations).
+function ensureWavBuffer(audioBuffer: Buffer, defaultSampleRate = 24000): Buffer {
+  if (
+    audioBuffer.length >= 44 &&
+    audioBuffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    audioBuffer.subarray(8, 12).toString('ascii') === 'WAVE'
+  ) {
+    let offset = 12;
+    let numChannels = 1;
+    let sampleRate = defaultSampleRate;
+    let bitsPerSample = 16;
+    let audioFormat = 1;
+    let dataStart = -1;
+    let dataSize = 0;
+
+    while (offset + 8 <= audioBuffer.length) {
+      const chunkId = audioBuffer.subarray(offset, offset + 4).toString('ascii');
+      const chunkSize = audioBuffer.readUInt32LE(offset + 4);
+      const chunkDataStart = offset + 8;
+
+      if (chunkId === 'fmt ' && chunkSize >= 16 && chunkDataStart + 16 <= audioBuffer.length) {
+        audioFormat = audioBuffer.readUInt16LE(chunkDataStart);
+        numChannels = audioBuffer.readUInt16LE(chunkDataStart + 2) || 1;
+        sampleRate = audioBuffer.readUInt32LE(chunkDataStart + 4) || defaultSampleRate;
+        bitsPerSample = audioBuffer.readUInt16LE(chunkDataStart + 14) || 16;
+      } else if (chunkId === 'data') {
+        dataStart = chunkDataStart;
+        dataSize = Math.min(chunkSize, Math.max(0, audioBuffer.length - chunkDataStart));
+        break;
+      }
+
+      // Advance to next chunk (RIFF chunks are word-aligned)
+      offset = chunkDataStart + chunkSize + (chunkSize % 2);
+      if (chunkSize === 0 && chunkId !== 'data') break;
+    }
+
+    if (audioFormat === 1 && dataStart >= 0 && dataSize > 0) {
+      const pcmSlice = audioBuffer.subarray(dataStart, dataStart + dataSize);
+      return pcmToWavBuffer(pcmSlice, sampleRate, numChannels, bitsPerSample);
+    }
+
     return audioBuffer;
   }
-  return pcmToWavBuffer(audioBuffer, sampleRate);
+
+  return pcmToWavBuffer(audioBuffer, defaultSampleRate);
 }
 
 // 4. Text-To-Speech (TTS)
@@ -508,7 +552,7 @@ app.post('/api/gemini/tts', async (req, res) => {
       .trim();
 
     const acceptsAudio = Boolean(
-      req.headers.accept?.includes('audio/') || 
+      req.headers.accept?.includes('audio/') ||
       req.query?.format === 'wav'
     );
 
@@ -523,47 +567,63 @@ app.post('/api/gemini/tts', async (req, res) => {
       return res.json({ audioBase64: '' });
     }
 
-    // 2. Select prebuilt Gemini voice matching scholar persona sound and pitch
+    // 2. Select prebuilt Gemini voice and persona speaking style
     let voiceName: 'Puck' | 'Charon' | 'Fenrir' | 'Kore' | 'Zephyr' = gender === 'female' ? 'Kore' : 'Charon';
+    let styleInstruction = gender === 'female'
+      ? 'Warm, articulate, reverent biblical scholar'
+      : 'Warm, resonant, reverent biblical scholar';
     const lowerPersona = String(personaName || '').toLowerCase();
 
     if (gender === 'male') {
       if (lowerPersona.includes('osteen')) {
-        voiceName = 'Puck'; // Warm, upbeat, smiling inspirational tenor
+        voiceName = 'Puck';
+        styleInstruction = 'Warm, upbeat, encouraging inspirational pastor with cheerful cadence';
       } else if (lowerPersona.includes('spurgeon')) {
-        voiceName = 'Charon'; // Deep, resonant, majestic 19th-century British pulpit orator baritone
+        voiceName = 'Charon';
+        styleInstruction = 'Deep, resonant, majestic 19th-century British pulpit orator with measured pauses';
       } else if (lowerPersona.includes('lewis')) {
-        voiceName = 'Fenrir'; // Articulate, lucid Oxford professor tutorial cadence
+        voiceName = 'Fenrir';
+        styleInstruction = 'Articulate, lucid British Oxford scholar with warm philosophical pacing';
       } else if (lowerPersona.includes('luther')) {
-        voiceName = 'Charon'; // Bold, resonant, commanding reformational baritone
+        voiceName = 'Charon';
+        styleInstruction = 'Bold, commanding, passionate reformational preacher with resolute emphasis';
       } else if (lowerPersona.includes('keller')) {
-        voiceName = 'Fenrir'; // Calm, intellectual, compassionate urban pastoral mid-tone
+        voiceName = 'Fenrir';
+        styleInstruction = 'Calm, thoughtful, compassionate urban pastoral teacher with conversational clarity';
       } else if (lowerPersona.includes('graham')) {
-        voiceName = 'Puck'; // Sonorous, ringing proclamation tenor
+        voiceName = 'Puck';
+        styleInstruction = 'Sonorous, authoritative, earnest evangelistic preacher with clear proclamation';
       } else if (lowerPersona.includes('wilson') || lowerPersona.includes('asher')) {
-        voiceName = 'Charon'; // Dignified, ancient Ethiopian canonical authority and prophetic clarity
+        voiceName = 'Charon';
+        styleInstruction = 'Dignified, solemn, ancient canonical scholar with liturgical reverence';
       } else {
         voiceName = 'Charon';
       }
     } else {
       if (lowerPersona.includes('oprah') || lowerPersona.includes('winfrey')) {
-        voiceName = 'Kore'; // Warm, soulful, empathetic alto storyteller
+        voiceName = 'Kore';
+        styleInstruction = 'Warm, soulful, empathetic storyteller with comforting alto resonance';
       } else if (lowerPersona.includes('moore')) {
-        voiceName = 'Zephyr'; // Vibrant, passionate Southern exegetical crescendo
+        voiceName = 'Zephyr';
+        styleInstruction = 'Passionate, vibrant, expressive Southern Bible teacher with energetic warmth';
       } else if (lowerPersona.includes('meyer')) {
-        voiceName = 'Zephyr'; // Crisp, punchy, direct practical Midwestern clarity
+        voiceName = 'Zephyr';
+        styleInstruction = 'Direct, practical, crisp, confident conversational speaker';
       } else if (lowerPersona.includes('shirer')) {
-        voiceName = 'Zephyr'; // Melodic, commanding spiritual authority and dynamic power
+        voiceName = 'Zephyr';
+        styleInstruction = 'Dynamic, rhythmic, faith-filled commanding Bible teacher with resonant clarity';
       } else if (lowerPersona.includes('arthur')) {
-        voiceName = 'Kore'; // Precise, steady, reverent inductive teaching cadence
+        voiceName = 'Kore';
+        styleInstruction = 'Reverent, steady, methodical inductive Bible teacher with gentle gravitas';
       } else if (lowerPersona.includes('ten boom') || lowerPersona.includes('corrie')) {
-        voiceName = 'Kore'; // Soft, intimate, gentle serene European elder peace
+        voiceName = 'Kore';
+        styleInstruction = 'Gentle, serene, courageous elder storyteller with peaceful unhurried cadence';
       } else {
         voiceName = 'Kore';
       }
     }
 
-    // 3. Cadence and inflection styling via natural punctuation pauses (without verbal directives)
+    // 3. Cadence and inflection styling via natural punctuation pauses
     let styledText = cleanText;
     if (lowerPersona.includes('spurgeon') || lowerPersona.includes('asher') || lowerPersona.includes('wilson')) {
       styledText = styledText
@@ -595,14 +655,29 @@ app.post('/api/gemini/tts', async (req, res) => {
       },
     };
 
-    let base64Audio = '';
+    const structuredContents: any = [
+      {
+        role: 'user',
+        parts: [
+          {
+            text: styledText,
+            speechMetadata: {
+              style: styleInstruction,
+            },
+          },
+        ],
+      },
+    ];
 
-    // Primary: Try full gemini-3.8-flash-tts with automatic retry on burst rate-limiting
+    let base64Audio = '';
+    let lastTtsError = '';
+
+    // Primary: gemini-3.8-flash-lite-tts (high-efficiency, low-latency default TTS model)
     for (let attempt = 1; attempt <= 2 && !base64Audio; attempt++) {
       try {
         const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash-tts',
-          contents: styledText,
+          model: 'gemini-3.8-flash-lite-tts',
+          contents: attempt === 1 ? structuredContents : styledText,
           config: {
             responseModalities: [Modality.AUDIO],
             speechConfig,
@@ -610,21 +685,21 @@ app.post('/api/gemini/tts', async (req, res) => {
         });
         base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data || '';
       } catch (err1: any) {
+        lastTtsError = String(err1?.message || err1 || '');
         if (attempt === 1) {
-          // Brief 600ms backoff for pipelined prefetch burst rate-limits
-          await new Promise((r) => setTimeout(r, 600));
+          await new Promise((r) => setTimeout(r, 400));
         } else {
-          console.warn('TTS gemini-3.8-flash-tts attempt 2 notice:', String(err1?.message || '').slice(0, 150));
+          console.warn('TTS gemini-3.8-flash-lite-tts notice:', lastTtsError.slice(0, 180));
         }
       }
     }
 
-    // Secondary: Try gemini-3.8-flash-lite-tts if gemini-3.8-flash-tts didn't produce audio
-    if (!base64Audio) {
+    // Secondary: gemini-3.8-flash-tts fallback
+    for (let attempt = 1; attempt <= 2 && !base64Audio; attempt++) {
       try {
         const response2 = await ai.models.generateContent({
-          model: 'gemini-3.8-flash-lite-tts',
-          contents: styledText,
+          model: 'gemini-3.8-flash-tts',
+          contents: attempt === 1 ? structuredContents : styledText,
           config: {
             responseModalities: [Modality.AUDIO],
             speechConfig,
@@ -632,17 +707,21 @@ app.post('/api/gemini/tts', async (req, res) => {
         });
         base64Audio = response2.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data || '';
       } catch (err2: any) {
-        console.warn('TTS Fallback (gemini-3.8-flash-lite-tts) notice:', String(err2?.message || '').slice(0, 150));
+        lastTtsError = String(err2?.message || err2 || '');
+        console.warn(`TTS Fallback (gemini-3.8-flash-tts attempt ${attempt}) notice:`, lastTtsError.slice(0, 180));
       }
     }
 
     if (!base64Audio) {
-      return res.status(503).json({ error: 'TTS service momentarily unavailable, please fallback to browser speech' });
+      return res.status(503).json({
+        error: lastTtsError || 'TTS service momentarily unavailable, please fallback to browser speech',
+      });
     }
 
+    const rawBuffer = Buffer.from(base64Audio, 'base64');
+    const wavBuffer = ensureWavBuffer(rawBuffer, 24000);
+
     if (acceptsAudio) {
-      const rawBuffer = Buffer.from(base64Audio, 'base64');
-      const wavBuffer = ensureWavBuffer(rawBuffer, 24000);
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('Content-Length', wavBuffer.length);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -651,7 +730,7 @@ app.post('/api/gemini/tts', async (req, res) => {
 
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    res.json({ audioBase64: base64Audio });
+    res.json({ audioBase64: wavBuffer.toString('base64') });
   } catch (error: any) {
     console.error('Server TTS Error:', error);
     res.status(500).json({
@@ -661,11 +740,12 @@ app.post('/api/gemini/tts', async (req, res) => {
   }
 });
 
-// 5. Sanctuary Scholar Chat with Robust Multi-Tier Fallback
+// 5. Sanctuary Scholar Chat with Strict History Normalization & Valid Gemini Models
 app.post('/api/gemini/chat', async (req, res) => {
   try {
     const { message, history, recentInquiries } = req.body;
-    if (!message) {
+    const trimmedMessage = String(message || '').trim();
+    if (!trimmedMessage) {
       return res.status(400).json({ error: 'Message is required' });
     }
 
@@ -699,65 +779,120 @@ Guidelines:
 7. If a user asks something completely unrelated to faith or their studies, gently guide them back to their spiritual journey.
 8. Keep responses relatively concise but profound, ensuring all biblical and historical claims carry citations.`;
 
-    const chatHistory = Array.isArray(history)
-      ? history
-          .filter((h: any) => h && h.text && String(h.text).trim().length > 0)
-          .map((h: any) => ({
-            role: h.role === 'user' ? 'user' : 'model',
-            parts: [{ text: String(h.text).trim() }],
-          }))
-      : [];
+    // Normalize history for Gemini multi-turn chat:
+    // 1) Strip leading 'model' greeting turns (Gemini requires history to start with a 'user' turn)
+    // 2) Merge consecutive same-role turns so roles strictly alternate user -> model
+    // 3) Ensure history ends on 'model' so the incoming user message does not create two user turns in a row
+    const normalizedHistory: { role: 'user' | 'model'; parts: { text: string }[] }[] = [];
+    if (Array.isArray(history)) {
+      for (const item of history) {
+        const text = item && item.text ? String(item.text).trim() : '';
+        if (!text) continue;
+        const role: 'user' | 'model' = item.role === 'user' ? 'user' : 'model';
+
+        if (normalizedHistory.length === 0 && role !== 'user') {
+          continue;
+        }
+
+        const last = normalizedHistory[normalizedHistory.length - 1];
+        if (last && last.role === role) {
+          last.parts[0].text += `\n\n${text}`;
+        } else {
+          normalizedHistory.push({ role, parts: [{ text }] });
+        }
+      }
+
+      if (normalizedHistory.length > 0 && normalizedHistory[normalizedHistory.length - 1].role === 'user') {
+        normalizedHistory.pop();
+      }
+    }
 
     const ai = getAi();
     let replyText = '';
+    let lastError: any = null;
 
-    // Attempt 1: Try gemini-3.8-flash with googleSearch tool
+    // Attempt 1: gemini-4-hydrogen with Google Search grounding (fast low thinking)
     try {
       const chat = ai.chats.create({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         config: {
           systemInstruction,
           tools: [{ googleSearch: {} }],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
-        history: chatHistory,
+        history: normalizedHistory,
       });
 
-      const result = await chat.sendMessage({ message });
-      replyText = result.text || '';
+      const result = await chat.sendMessage({ message: trimmedMessage });
+      replyText = (result.text || '').trim();
     } catch (err1: any) {
-      console.warn('Chat attempt 1 (gemini-3.8-flash with search) error:', String(err1?.message || '').slice(0, 150));
-      
-      // Attempt 2: Fallback to gemini-3.8-flash without search tool (avoids tool quota/hangs)
+      lastError = err1;
+      console.warn('Chat attempt 1 (gemini-4-hydrogen with search) error:', String(err1?.message || '').slice(0, 180));
+
+      // Attempt 2: gemini-4-hydrogen without search tool
       try {
         const chatFallback = ai.chats.create({
-          model: 'gemini-3.8-flash',
+          model: 'gemini-4-hydrogen',
           config: {
             systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
-          history: chatHistory,
+          history: normalizedHistory,
         });
 
-        const result2 = await chatFallback.sendMessage({ message });
-        replyText = result2.text || '';
+        const result2 = await chatFallback.sendMessage({ message: trimmedMessage });
+        replyText = (result2.text || '').trim();
       } catch (err2: any) {
-        console.warn('Chat attempt 2 (gemini-3.8-flash chat) error:', String(err2?.message || '').slice(0, 150));
-        
-        // Attempt 3: Single-turn generateContent with gemini-3.1-flash-lite
+        lastError = err2;
+        console.warn('Chat attempt 2 (gemini-4-hydrogen chat) error:', String(err2?.message || '').slice(0, 180));
+
+        // Attempt 3: gemini-3.1-flash-lite multi-turn chat
         try {
-          const fullPrompt = `${systemInstruction}\n\nUser Question: ${message}`;
-          const result3 = await ai.models.generateContent({
+          const chatLite = ai.chats.create({
             model: 'gemini-3.1-flash-lite',
-            contents: fullPrompt,
+            config: {
+              systemInstruction,
+            },
+            history: normalizedHistory,
           });
-          replyText = result3.text || '';
+          const result3 = await chatLite.sendMessage({ message: trimmedMessage });
+          replyText = (result3.text || '').trim();
         } catch (err3: any) {
-          console.warn('Chat attempt 3 (gemini-3.1-flash-lite single turn) error:', String(err3?.message || '').slice(0, 150));
+          lastError = err3;
+          console.warn('Chat attempt 3 (gemini-3.1-flash-lite chat) error:', String(err3?.message || '').slice(0, 180));
+
+          // Attempt 4: single-turn generateContent with transcript context
+          try {
+            const transcript = normalizedHistory
+              .slice(-6)
+              .map((h) => `${h.role === 'user' ? 'Pilgrim' : 'Sanctuary Scholar'}: ${h.parts[0].text}`)
+              .join('\n\n');
+            const fullPrompt = transcript
+              ? `${transcript}\n\nPilgrim: ${trimmedMessage}`
+              : trimmedMessage;
+
+            const result4 = await ai.models.generateContent({
+              model: 'gemini-3.1-flash-lite',
+              contents: fullPrompt,
+              config: {
+                systemInstruction,
+              },
+            });
+            replyText = (result4.text || '').trim();
+          } catch (err4: any) {
+            lastError = err4;
+            console.warn('Chat attempt 4 (gemini-3.1-flash-lite single turn) error:', String(err4?.message || '').slice(0, 180));
+          }
         }
       }
     }
 
-    if (!replyText || !replyText.trim()) {
-      replyText = `May the peace of our Lord Jesus Christ be with your spirit, pilgrim. I have received your question: "${message}". Let us hold fast to the promise in Philippians 4:6-7: "In everything by prayer and supplication with thanksgiving let your requests be made known unto God." How may I help you explore this scripture or your spiritual journey further today?`;
+    if (!replyText) {
+      const status = lastError?.status && lastError.status >= 400 && lastError.status < 600 ? lastError.status : 502;
+      return res.status(status).json({
+        error: lastError?.message || 'Sanctuary Scholar could not generate a response right now. Please try again.',
+        status,
+      });
     }
 
     res.setHeader('Content-Type', 'application/json');

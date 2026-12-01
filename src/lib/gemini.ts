@@ -1,7 +1,7 @@
 import { reportIncident } from "../services/incidentService";
 
 export const MODELS = {
-  TEXT: "gemini-3.8-flash",
+  TEXT: "gemini-4-hydrogen",
   IMAGE: "gemini-3.1-flash-lite-image",
 };
 

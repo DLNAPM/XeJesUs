@@ -1,5 +1,5 @@
 import { UserProfile } from '../types';
-import { generateScholarTTS, fetchScholarAudioBlob } from '../services/geminiService';
+import { fetchScholarAudioBlob } from '../services/geminiService';
 import { isFemalePreset } from './scholarVoices';
 
 export interface ScholarSpeechState {
@@ -14,11 +14,21 @@ export interface ScholarSpeechState {
 }
 
 let currentAudio: HTMLAudioElement | null = null;
+let sharedAudioContext: AudioContext | null = null;
+let currentBufferSource: AudioBufferSourceNode | null = null;
+let currentBufferStartedAt = 0;
+let currentBufferOffset = 0;
 let currentUtterance: SpeechSynthesisUtterance | null = null;
 let activePlaybackId = 0;
 
 type ProgressSubscriber = (state: ScholarSpeechState) => void;
 const progressSubscribers = new Set<ProgressSubscriber>();
+
+interface ChunkAudioData {
+  wavBlob: Blob;
+  audioUrl: string;
+  duration: number;
+}
 
 interface ActiveSession {
   playbackId: number;
@@ -26,9 +36,10 @@ interface ActiveSession {
   personaName: string;
   gender: 'male' | 'female';
   isBrowserFallback: boolean;
+  usingWebAudio: boolean;
   chunks: string[];
   chunkDurations: number[];
-  chunkPromises: Map<number, Promise<{ wavBlob: Blob; audioUrl: string; duration: number } | null>>;
+  chunkPromises: Map<number, Promise<ChunkAudioData | null>>;
   currentChunkIndex: number;
   isPaused: boolean;
   isPlaying: boolean;
@@ -45,6 +56,86 @@ interface ActiveSession {
 }
 
 let activeSession: ActiveSession | null = null;
+
+function createValidSilentWavUrl(): string {
+  // 20ms of valid 8kHz mono 16-bit PCM silence (320 bytes of PCM data, NOT 0 bytes)
+  const sampleRate = 8000;
+  const numSamples = 160;
+  const dataSize = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  view.setUint32(0, 0x52494646, false); // RIFF
+  view.setUint32(4, 36 + dataSize, true);
+  view.setUint32(8, 0x57415645, false); // WAVE
+  view.setUint32(12, 0x666d7420, false); // fmt 
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  view.setUint32(36, 0x64617461, false); // data
+  view.setUint32(40, dataSize, true);
+  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+}
+
+let cachedSilentWavUrl: string | null = null;
+function getSilentWavUrl(): string {
+  if (!cachedSilentWavUrl && typeof URL !== 'undefined') {
+    cachedSilentWavUrl = createValidSilentWavUrl();
+  }
+  return cachedSilentWavUrl || '';
+}
+
+function getOrUnlockAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+  if (!AudioCtx) return null;
+  try {
+    if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+      sharedAudioContext = new AudioCtx();
+    }
+    if (sharedAudioContext.state === 'suspended') {
+      sharedAudioContext.resume().catch(() => {});
+    }
+    return sharedAudioContext;
+  } catch {
+    return null;
+  }
+}
+
+function stopCurrentWebAudioSource() {
+  if (currentBufferSource) {
+    try {
+      currentBufferSource.onended = null;
+      currentBufferSource.stop();
+      currentBufferSource.disconnect();
+    } catch (_) {}
+    currentBufferSource = null;
+  }
+}
+
+async function parseWavDurationSeconds(wavBlob: Blob): Promise<number> {
+  try {
+    const headerSlice = wavBlob.slice(0, 64);
+    const ab = await headerSlice.arrayBuffer();
+    if (ab.byteLength >= 44) {
+      const view = new DataView(ab);
+      const riff = view.getUint32(0, false);
+      const wave = view.getUint32(8, false);
+      if (riff === 0x52494646 && wave === 0x57415645) {
+        const byteRate = view.getUint32(28, true);
+        const dataTag = view.getUint32(36, false);
+        const dataSize = dataTag === 0x64617461 ? view.getUint32(40, true) : Math.max(0, wavBlob.size - 44);
+        if (byteRate > 0 && dataSize > 0) {
+          return Math.max(0.5, dataSize / byteRate);
+        }
+      }
+    }
+  } catch (_) {}
+  return Math.max(0.5, (wavBlob.size - 44) / 48000);
+}
 
 export function subscribeScholarSpeechProgress(subscriber: ProgressSubscriber): () => void {
   progressSubscribers.add(subscriber);
@@ -72,7 +163,7 @@ function notifySubscribers(state: ScholarSpeechState) {
     try {
       sub(state);
     } catch (e) {
-      console.warn("Error in progress subscriber:", e);
+      console.warn('Error in progress subscriber:', e);
     }
   }
   activeSession?.options?.onProgress?.(state);
@@ -96,7 +187,14 @@ function getCurrentProgressState(): ScholarSpeechState {
   for (let i = 0; i < activeSession.currentChunkIndex; i++) {
     elapsed += activeSession.chunkDurations[i] || 0;
   }
-  if (currentAudio && !isNaN(currentAudio.currentTime)) {
+
+  if (activeSession.usingWebAudio && sharedAudioContext) {
+    if (activeSession.isPaused) {
+      elapsed += currentBufferOffset;
+    } else if (currentBufferSource) {
+      elapsed += Math.max(0, sharedAudioContext.currentTime - currentBufferStartedAt + currentBufferOffset);
+    }
+  } else if (currentAudio && !isNaN(currentAudio.currentTime) && currentAudio.src && currentAudio.src !== getSilentWavUrl()) {
     elapsed += currentAudio.currentTime;
   }
 
@@ -107,7 +205,6 @@ function getCurrentProgressState(): ScholarSpeechState {
   if (totalDuration < elapsed) totalDuration = elapsed;
 
   let percent = totalDuration > 0 ? Math.min(100, Math.max(0, (elapsed / totalDuration) * 100)) : 0;
-  // If not on the final chunk, never report >= 88% to prevent premature completion triggers
   if (activeSession.currentChunkIndex < activeSession.chunks.length - 1) {
     percent = Math.min(88, percent);
   }
@@ -131,96 +228,126 @@ export function getBrowserVoices(): SpeechSynthesisVoice[] {
   return window.speechSynthesis.getVoices();
 }
 
-export function stopScholarSpeech() {
+function clearInternalPlaybackState(notifyStopped = true) {
   activePlaybackId++;
   if (activeSession) {
     if (activeSession.progressInterval) {
       clearInterval(activeSession.progressInterval);
     }
-    // Clean up cached audio URLs
-    activeSession.chunkPromises.forEach(async (p) => {
-      try {
-        const res = await p;
-        if (res?.audioUrl) URL.revokeObjectURL(res.audioUrl);
-      } catch (_) {}
+    const promisesToClean = Array.from(activeSession.chunkPromises.values());
+    promisesToClean.forEach((p) => {
+      p.then((res) => {
+        if (res?.audioUrl) {
+          try {
+            URL.revokeObjectURL(res.audioUrl);
+          } catch (_) {}
+        }
+      }).catch(() => {});
     });
     activeSession = null;
   }
 
+  stopCurrentWebAudioSource();
+  currentBufferOffset = 0;
+  currentBufferStartedAt = 0;
+
   if (currentAudio) {
     try {
-      currentAudio.pause();
-      currentAudio.currentTime = 0;
       currentAudio.onended = null;
       currentAudio.onerror = null;
+      currentAudio.pause();
+      currentAudio.currentTime = 0;
     } catch (e) {
-      console.warn("Error stopping audio playback:", e);
+      console.warn('Error stopping audio playback:', e);
     }
     currentAudio = null;
   }
 
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
+      if (currentUtterance) {
+        currentUtterance.onstart = null;
+        currentUtterance.onend = null;
+        currentUtterance.onerror = null;
+      }
       window.speechSynthesis.cancel();
     } catch (e) {
-      console.warn("Error stopping synthesis:", e);
+      console.warn('Error stopping synthesis:', e);
     }
   }
   currentUtterance = null;
 
-  notifySubscribers({
-    isPlaying: false,
-    isPaused: false,
-    currentTime: 0,
-    duration: 0,
-    percent: 0,
-    text: '',
-    currentChunkIndex: 0,
-    totalChunks: 0
-  });
+  if (notifyStopped) {
+    notifySubscribers({
+      isPlaying: false,
+      isPaused: false,
+      currentTime: 0,
+      duration: 0,
+      percent: 0,
+      text: '',
+      currentChunkIndex: 0,
+      totalChunks: 0
+    });
+  }
+}
+
+export function stopScholarSpeech() {
+  clearInternalPlaybackState(true);
 }
 
 export function pauseScholarSpeech() {
   if (activeSession) {
     activeSession.isPaused = true;
+    if (activeSession.usingWebAudio && sharedAudioContext && currentBufferSource) {
+      currentBufferOffset = Math.max(
+        0,
+        sharedAudioContext.currentTime - currentBufferStartedAt + currentBufferOffset
+      );
+      stopCurrentWebAudioSource();
+    }
   }
-  if (currentAudio) {
+  if (currentAudio && !activeSession?.usingWebAudio) {
     try {
       currentAudio.pause();
     } catch (e) {
-      console.warn("Error pausing audio:", e);
+      console.warn('Error pausing audio:', e);
     }
   }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
       window.speechSynthesis.pause();
     } catch (e) {
-      console.warn("Error pausing synthesis:", e);
+      console.warn('Error pausing synthesis:', e);
     }
   }
   notifySubscribers(getCurrentProgressState());
 }
 
 export function resumeScholarSpeech() {
-  if (activeSession) {
-    activeSession.isPaused = false;
+  if (!activeSession) return;
+  activeSession.isPaused = false;
+
+  if (activeSession.usingWebAudio) {
+    playScholarChunk(activeSession.currentChunkIndex, currentBufferOffset);
+  } else if (currentAudio) {
+    currentAudio.play().catch((err) => {
+      console.warn('Error resuming HTMLAudio, retrying chunk:', err);
+      if (activeSession) {
+        playScholarChunk(activeSession.currentChunkIndex, currentAudio?.currentTime || 0);
+      }
+    });
   }
-  if (currentAudio) {
-    currentAudio.play().catch(err => console.error("Error resuming audio:", err));
-  }
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window && activeSession.isBrowserFallback) {
     try {
       window.speechSynthesis.resume();
     } catch (e) {
-      console.warn("Error resuming synthesis:", e);
+      console.warn('Error resuming synthesis:', e);
     }
   }
   notifySubscribers(getCurrentProgressState());
 }
 
-/**
- * 10-Second Rewind: Jumps back 10 seconds in audio playback
- */
 export function rewindScholarSpeech(seconds = 10) {
   if (!activeSession) return;
   const current = getCurrentProgressState();
@@ -228,9 +355,6 @@ export function rewindScholarSpeech(seconds = 10) {
   seekScholarSpeech(targetTime);
 }
 
-/**
- * 10-Second Fast-Forward: Jumps forward 10 seconds in audio playback
- */
 export function fastForwardScholarSpeech(seconds = 10) {
   if (!activeSession) return;
   const current = getCurrentProgressState();
@@ -238,25 +362,21 @@ export function fastForwardScholarSpeech(seconds = 10) {
   seekScholarSpeech(targetTime);
 }
 
-/**
- * Seek to any point in the playback (in seconds)
- */
 export function seekScholarSpeech(targetTimeSeconds: number) {
   if (!activeSession) return;
 
   if (activeSession.isBrowserFallback) {
-    // Browser speech synthesis fallback seek by sentence chunk
     const totalChunks = activeSession.chunks.length;
     const totalEstDuration = activeSession.chunkDurations.reduce((a, b) => a + b, 0) || 1;
     const targetRatio = Math.max(0, Math.min(1, targetTimeSeconds / totalEstDuration));
     const targetIndex = Math.min(totalChunks - 1, Math.floor(targetRatio * totalChunks));
-    
+
     activeSession.currentChunkIndex = targetIndex;
     const remainingText = activeSession.chunks.slice(targetIndex).join(' ');
-    
+
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
-      speakWithBrowserFallback(remainingText, activeSession.personaName, activeSession.gender, {
+      speakWithBrowserFallback(remainingText, activeSession.personaName, activeSession.gender, activeSession.playbackId, {
         onStart: activeSession.options?.onStart,
         onEnd: activeSession.options?.onEnd,
         onError: activeSession.options?.onError
@@ -265,7 +385,6 @@ export function seekScholarSpeech(targetTimeSeconds: number) {
     return;
   }
 
-  // Gemini Scholar audio seek across chunks
   let accumulated = 0;
   let targetChunk = 0;
   let offsetInChunk = 0;
@@ -280,73 +399,20 @@ export function seekScholarSpeech(targetTimeSeconds: number) {
     accumulated += chunkDur;
   }
 
-  if (targetChunk === activeSession.currentChunkIndex && currentAudio) {
+  if (targetChunk === activeSession.currentChunkIndex && currentAudio && !activeSession.usingWebAudio) {
     try {
       currentAudio.currentTime = Math.min(offsetInChunk, currentAudio.duration || offsetInChunk);
       if (!activeSession.isPaused && currentAudio.paused) {
         currentAudio.play().catch(() => {});
       }
     } catch (e) {
-      console.warn("Seek within current chunk failed:", e);
+      console.warn('Seek within current chunk failed:', e);
     }
     notifySubscribers(getCurrentProgressState());
   } else {
-    // Switch to target chunk
     activeSession.currentChunkIndex = targetChunk;
     playScholarChunk(targetChunk, offsetInChunk);
   }
-}
-
-function pcmToWav(pcmBase64: string, sampleRate = 24000): Blob {
-  const binaryString = atob(pcmBase64);
-  const len = binaryString.length;
-  const pcmBytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    pcmBytes[i] = binaryString.charCodeAt(i);
-  }
-
-  const numChannels = 1;
-  const bitsPerSample = 16;
-  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
-  const blockAlign = (numChannels * bitsPerSample) / 8;
-  const dataSize = pcmBytes.length;
-  const headerSize = 44;
-  const totalSize = headerSize + dataSize;
-
-  const buffer = new ArrayBuffer(totalSize);
-  const view = new DataView(buffer);
-
-  /* RIFF identifier */
-  view.setUint32(0, 0x52494646, false); // "RIFF"
-  /* file length */
-  view.setUint32(4, totalSize - 8, true);
-  /* RIFF type */
-  view.setUint32(8, 0x57415645, false); // "WAVE"
-  /* format chunk identifier */
-  view.setUint32(12, 0x666d7420, false); // "fmt "
-  /* format chunk length */
-  view.setUint32(16, 16, true);
-  /* sample format (raw PCM = 1) */
-  view.setUint16(20, 1, true);
-  /* channel count */
-  view.setUint16(22, numChannels, true);
-  /* sample rate */
-  view.setUint32(24, sampleRate, true);
-  /* byte rate */
-  view.setUint32(28, byteRate, true);
-  /* block align */
-  view.setUint16(32, blockAlign, true);
-  /* bits per sample */
-  view.setUint16(34, bitsPerSample, true);
-  /* data chunk identifier */
-  view.setUint32(36, 0x64617461, false); // "data"
-  /* data chunk length */
-  view.setUint32(40, dataSize, true);
-
-  const wavBytes = new Uint8Array(buffer);
-  wavBytes.set(pcmBytes, 44);
-
-  return new Blob([buffer], { type: 'audio/wav' });
 }
 
 function cleanTtsString(text: string): string {
@@ -363,14 +429,13 @@ function cleanTtsString(text: string): string {
     .trim();
 }
 
-function splitTextIntoChunks(text: string, firstChunkMax = 120, standardMax = 220): string[] {
+function splitTextIntoChunks(text: string, firstChunkMax = 180, standardMax = 320): string[] {
   const clean = cleanTtsString(text);
-
   if (!clean) return [];
 
   const sentences = clean.match(/[^.!?\n]+[.!?\n]+/g) || [clean];
   const chunks: string[] = [];
-  let currentChunk = "";
+  let currentChunk = '';
   let maxLen = firstChunkMax;
 
   for (const sentence of sentences) {
@@ -397,6 +462,7 @@ function speakWithBrowserFallback(
   text: string,
   personaName: string,
   gender: 'male' | 'female',
+  playbackId: number,
   options?: {
     onStart?: () => void;
     onEnd?: () => void;
@@ -404,7 +470,7 @@ function speakWithBrowserFallback(
   }
 ) {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    options?.onError?.("Speech synthesis not supported");
+    options?.onError?.('Speech synthesis not supported in this browser.');
     return;
   }
 
@@ -414,23 +480,27 @@ function speakWithBrowserFallback(
     return;
   }
 
+  try {
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.resume();
+  } catch (_) {}
+
   const utterance = new SpeechSynthesisUtterance(cleanText);
   currentUtterance = utterance;
 
   const voices = window.speechSynthesis.getVoices();
   const lowerName = personaName.toLowerCase();
 
-  // Distinct pitch & rate profiles matching each scholar persona sound and style of speaking
   if (gender === 'male') {
     if (lowerName.includes('osteen')) {
       utterance.pitch = 1.12;
       utterance.rate = 1.04;
     } else if (lowerName.includes('spurgeon')) {
-      utterance.pitch = 0.70;
+      utterance.pitch = 0.7;
       utterance.rate = 0.86;
     } else if (lowerName.includes('lewis')) {
       utterance.pitch = 0.84;
-      utterance.rate = 0.90;
+      utterance.rate = 0.9;
     } else if (lowerName.includes('luther')) {
       utterance.pitch = 0.72;
       utterance.rate = 0.96;
@@ -448,14 +518,14 @@ function speakWithBrowserFallback(
       utterance.rate = 0.95;
     }
 
-    const maleVoice = voices.find(v => 
+    const maleVoice = voices.find((v) =>
       /male|david|george|james|daniel|alex|google us english|en-us/i.test(v.name)
     );
     if (maleVoice) utterance.voice = maleVoice;
   } else {
     if (lowerName.includes('oprah') || lowerName.includes('winfrey')) {
       utterance.pitch = 0.92;
-      utterance.rate = 0.90;
+      utterance.rate = 0.9;
     } else if (lowerName.includes('moore')) {
       utterance.pitch = 1.18;
       utterance.rate = 1.05;
@@ -464,7 +534,7 @@ function speakWithBrowserFallback(
       utterance.rate = 1.02;
     } else if (lowerName.includes('shirer')) {
       utterance.pitch = 1.12;
-      utterance.rate = 1.00;
+      utterance.rate = 1.0;
     } else if (lowerName.includes('arthur')) {
       utterance.pitch = 0.98;
       utterance.rate = 0.88;
@@ -476,7 +546,7 @@ function speakWithBrowserFallback(
       utterance.rate = 0.95;
     }
 
-    const femaleVoice = voices.find(v => 
+    const femaleVoice = voices.find((v) =>
       /female|zira|samantha|karen|victoria|fiona|google us english female/i.test(v.name)
     );
     if (femaleVoice) utterance.voice = femaleVoice;
@@ -485,17 +555,17 @@ function speakWithBrowserFallback(
   let keepAliveInterval: any = null;
 
   utterance.onstart = () => {
+    if (playbackId !== activePlaybackId) return;
     if (activeSession) {
       activeSession.isPlaying = true;
       activeSession.isPaused = false;
     }
-    // Chrome keep-alive: pause & resume every 10s to bypass Chromium 15-second speech synthesis pause bug
     keepAliveInterval = setInterval(() => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking) {
         window.speechSynthesis.pause();
         window.speechSynthesis.resume();
-      } else {
-        if (keepAliveInterval) clearInterval(keepAliveInterval);
+      } else if (keepAliveInterval) {
+        clearInterval(keepAliveInterval);
       }
     }, 10000);
     options?.onStart?.();
@@ -504,10 +574,12 @@ function speakWithBrowserFallback(
 
   utterance.onend = () => {
     if (keepAliveInterval) clearInterval(keepAliveInterval);
+    if (playbackId !== activePlaybackId) return;
     currentUtterance = null;
     if (activeSession) {
       activeSession.isPlaying = false;
       activeSession.isPaused = false;
+      activeSession.currentChunkIndex = activeSession.chunks.length;
     }
     options?.onEnd?.();
     notifySubscribers(getCurrentProgressState());
@@ -515,6 +587,7 @@ function speakWithBrowserFallback(
 
   utterance.onerror = (e) => {
     if (keepAliveInterval) clearInterval(keepAliveInterval);
+    if (playbackId !== activePlaybackId) return;
     console.warn(`Browser speech synthesis notice (${personaName}):`, e);
     currentUtterance = null;
     if (activeSession) {
@@ -528,7 +601,7 @@ function speakWithBrowserFallback(
   window.speechSynthesis.speak(utterance);
 }
 
-function fetchSessionChunk(session: ActiveSession, index: number): Promise<{ wavBlob: Blob; audioUrl: string; duration: number } | null> {
+function fetchSessionChunk(session: ActiveSession, index: number): Promise<ChunkAudioData | null> {
   if (index >= session.chunks.length) return Promise.resolve(null);
   if (!session.chunkPromises.has(index)) {
     const thisPlaybackId = session.playbackId;
@@ -536,13 +609,12 @@ function fetchSessionChunk(session: ActiveSession, index: number): Promise<{ wav
       try {
         let wavBlob = await fetchScholarAudioBlob(session.chunks[index], session.personaName, session.gender);
         if (!wavBlob) {
-          // Retry once after brief pause in case of transient burst rate-limiting or network glitch
-          await new Promise(r => setTimeout(r, 600));
+          await new Promise((r) => setTimeout(r, 500));
           if (activePlaybackId !== thisPlaybackId) return null;
           wavBlob = await fetchScholarAudioBlob(session.chunks[index], session.personaName, session.gender);
         }
         if (activePlaybackId !== thisPlaybackId || !wavBlob) return null;
-        const duration = Math.max(0.5, (wavBlob.size - 44) / 48000);
+        const duration = await parseWavDurationSeconds(wavBlob);
         const audioUrl = URL.createObjectURL(wavBlob);
         session.chunkDurations[index] = duration;
         return { wavBlob, audioUrl, duration };
@@ -556,6 +628,58 @@ function fetchSessionChunk(session: ActiveSession, index: number): Promise<{ wav
   return session.chunkPromises.get(index)!;
 }
 
+async function playViaWebAudio(
+  session: ActiveSession,
+  chunkData: ChunkAudioData,
+  index: number,
+  startTime: number
+): Promise<boolean> {
+  const ctx = getOrUnlockAudioContext();
+  if (!ctx) return false;
+
+  try {
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    const arrayBuffer = await chunkData.wavBlob.arrayBuffer();
+    if (activePlaybackId !== session.playbackId) return true;
+
+    const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    if (activePlaybackId !== session.playbackId) return true;
+
+    stopCurrentWebAudioSource();
+
+    session.usingWebAudio = true;
+    session.chunkDurations[index] = audioBuffer.duration || chunkData.duration;
+
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.connect(ctx.destination);
+
+    const safeOffset = Math.min(Math.max(0, startTime), Math.max(0, audioBuffer.duration - 0.05));
+    currentBufferSource = source;
+    currentBufferOffset = safeOffset;
+    currentBufferStartedAt = ctx.currentTime;
+
+    source.onended = () => {
+      if (activePlaybackId !== session.playbackId) return;
+      if (session.isPaused) return;
+      currentBufferSource = null;
+      currentBufferOffset = 0;
+      session.currentChunkIndex = index + 1;
+      playScholarChunk(index + 1, 0);
+    };
+
+    source.start(0, safeOffset);
+    session.isPlaying = true;
+    notifySubscribers(getCurrentProgressState());
+    return true;
+  } catch (err) {
+    console.warn(`Web Audio playback failed on chunk ${index}:`, err);
+    return false;
+  }
+}
+
 async function playScholarChunk(index: number, startTime = 0) {
   const session = activeSession;
   if (!session || session.playbackId !== activePlaybackId) return;
@@ -563,20 +687,14 @@ async function playScholarChunk(index: number, startTime = 0) {
   if (index >= session.chunks.length) {
     session.isPlaying = false;
     session.isPaused = false;
+    session.currentChunkIndex = session.chunks.length;
     session.options?.onEnd?.();
     notifySubscribers(getCurrentProgressState());
     return;
   }
 
-  // Dual pipelined prefetch: queue up next 2 chunks in advance for gapless playback
-  if (index + 1 < session.chunks.length) {
-    fetchSessionChunk(session, index + 1);
-  }
-  if (index + 2 < session.chunks.length) {
-    fetchSessionChunk(session, index + 2);
-  }
-
   try {
+    // Fetch current chunk FIRST so playback starts immediately without burst rate-limiting
     const chunkData = await fetchSessionChunk(session, index);
 
     if (activePlaybackId !== session.playbackId) {
@@ -585,15 +703,29 @@ async function playScholarChunk(index: number, startTime = 0) {
     }
 
     if (!chunkData) {
-      // Fallback to browser TTS for remaining text
-      const remainingText = session.chunks.slice(index).join(" ");
+      const remainingText = session.chunks.slice(index).join(' ');
       session.isBrowserFallback = true;
-      speakWithBrowserFallback(remainingText, session.personaName, session.gender, session.options);
+      speakWithBrowserFallback(remainingText, session.personaName, session.gender, session.playbackId, session.options);
       return;
     }
 
-    // CRITICAL FIX: Reuse the user-gesture-unlocked HTMLAudioElement instance across ALL chunks!
-    // Creating 'new Audio()' inside asynchronous callbacks causes browsers (Safari, Chrome) to block autoplay after 19-22 seconds.
+    // Single lookahead prefetch once current chunk is ready (gapless playback without burst throttling)
+    if (index + 1 < session.chunks.length) {
+      fetchSessionChunk(session, index + 1);
+    }
+
+    if (session.isPaused) {
+      notifySubscribers(getCurrentProgressState());
+      return;
+    }
+
+    // If this session already switched to Web Audio (e.g., iframe/Safari autoplay unlock), keep using it
+    if (session.usingWebAudio) {
+      const ok = await playViaWebAudio(session, chunkData, index, startTime);
+      if (ok) return;
+    }
+
+    // Try HTMLAudioElement first (reusing the user-gesture-unlocked element)
     let audio = session.unlockedAudio;
     if (!audio) {
       audio = new Audio();
@@ -601,15 +733,16 @@ async function playScholarChunk(index: number, startTime = 0) {
     }
     currentAudio = audio;
 
-    // Detach previous event handlers before changing source
     audio.onended = null;
     audio.onerror = null;
-
+    audio.pause();
     audio.src = chunkData.audioUrl;
     audio.load();
 
     if (startTime > 0) {
-      audio.currentTime = startTime;
+      try {
+        audio.currentTime = startTime;
+      } catch (_) {}
     }
 
     audio.onended = () => {
@@ -618,35 +751,38 @@ async function playScholarChunk(index: number, startTime = 0) {
       playScholarChunk(index + 1, 0);
     };
 
-    audio.onerror = (e) => {
-      console.warn(`Audio playback error on chunk ${index}, fallback to browser TTS:`, e);
+    audio.onerror = async (e) => {
       if (activePlaybackId !== session.playbackId) return;
-      const remainingText = session.chunks.slice(index).join(" ");
-      session.isBrowserFallback = true;
-      speakWithBrowserFallback(remainingText, session.personaName, session.gender, session.options);
+      console.warn(`HTMLAudio error on chunk ${index}, switching to Web Audio:`, e);
+      const webAudioOk = await playViaWebAudio(session, chunkData, index, startTime);
+      if (!webAudioOk && activePlaybackId === session.playbackId) {
+        const remainingText = session.chunks.slice(index).join(' ');
+        session.isBrowserFallback = true;
+        speakWithBrowserFallback(remainingText, session.personaName, session.gender, session.playbackId, session.options);
+      }
     };
 
-    if (!session.isPaused) {
-      try {
-        await audio.play();
-        session.isPlaying = true;
-      } catch (playErr) {
-        console.warn(`audio.play() error on chunk ${index}, fallback to browser TTS:`, playErr);
-        const remainingText = session.chunks.slice(index).join(" ");
+    try {
+      await audio.play();
+      if (activePlaybackId !== session.playbackId) return;
+      session.isPlaying = true;
+      notifySubscribers(getCurrentProgressState());
+    } catch (playErr) {
+      if (activePlaybackId !== session.playbackId) return;
+      console.warn(`HTMLAudio play() blocked/failed on chunk ${index}, using gesture-unlocked Web Audio:`, playErr);
+      const webAudioOk = await playViaWebAudio(session, chunkData, index, startTime);
+      if (!webAudioOk && activePlaybackId === session.playbackId) {
+        const remainingText = session.chunks.slice(index).join(' ');
         session.isBrowserFallback = true;
-        speakWithBrowserFallback(remainingText, session.personaName, session.gender, session.options);
-        return;
+        speakWithBrowserFallback(remainingText, session.personaName, session.gender, session.playbackId, session.options);
       }
     }
-
-    notifySubscribers(getCurrentProgressState());
-
   } catch (err) {
     console.warn(`Gemini TTS playback error on chunk ${index}:`, err);
     if (activePlaybackId !== session.playbackId) return;
-    const remainingText = session.chunks.slice(index).join(" ");
+    const remainingText = session.chunks.slice(index).join(' ');
     session.isBrowserFallback = true;
-    speakWithBrowserFallback(remainingText, session.personaName, session.gender, session.options);
+    speakWithBrowserFallback(remainingText, session.personaName, session.gender, session.playbackId, session.options);
   }
 }
 
@@ -662,14 +798,14 @@ export function speakWithScholarVoice(
     onProgress?: (state: ScholarSpeechState) => void;
   }
 ) {
-  stopScholarSpeech();
+  // Clear previous playback silently so subscribers don't prematurely reset the new session UI
+  clearInternalPlaybackState(false);
 
   if (!text || !text.trim()) return;
 
   const profile = options?.profile;
   let activeGender = options?.gender || profile?.activeScholarGender;
-  
-  // If a specific voiceName is provided and gender was not explicitly specified, infer gender
+
   if (options?.voiceName && !options?.gender) {
     activeGender = isFemalePreset(options.voiceName) ? 'female' : 'male';
   } else if (!activeGender || activeGender === 'auto') {
@@ -682,21 +818,24 @@ export function speakWithScholarVoice(
   const femaleVoiceName = profile?.femaleScholarVoice || 'Oprah Winfrey';
   const personaName = options?.voiceName || (genderToUse === 'male' ? maleVoiceName : femaleVoiceName);
 
-  // Use larger chunks (180 initial, 320 standard) for fluid continuous discourse and fewer network hops
   const chunks = splitTextIntoChunks(text, 180, 320);
   if (chunks.length === 0) return;
 
   const thisPlaybackId = activePlaybackId;
+  const initialDurations = chunks.map((c) => Math.max(3.0, c.length / 12));
 
-  // Initialize realistic chunk duration estimates (approx. 10 characters per second or 3 sec minimum)
-  const initialDurations = chunks.map(c => Math.max(3.0, c.length / 10));
+  // Synchronously unlock BOTH Web Audio AudioContext AND HTMLAudioElement inside the user click gesture!
+  getOrUnlockAudioContext();
 
-  // iOS / Safari / Chrome Audio unlock on user gesture - keep this single element alive for the entire session!
   const unlockedAudio = new Audio();
-  unlockedAudio.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
-  const silentPromise = unlockedAudio.play();
-  if (silentPromise !== undefined) {
-    silentPromise.catch(() => {});
+  const silentUrl = getSilentWavUrl();
+  if (silentUrl) {
+    unlockedAudio.src = silentUrl;
+    unlockedAudio.volume = 1.0;
+    const silentPromise = unlockedAudio.play();
+    if (silentPromise !== undefined) {
+      silentPromise.catch(() => {});
+    }
   }
   currentAudio = unlockedAudio;
 
@@ -706,6 +845,7 @@ export function speakWithScholarVoice(
     personaName,
     gender: genderToUse,
     isBrowserFallback: profile?.scholarsVoicesEnabled === false,
+    usingWebAudio: false,
     chunks,
     chunkDurations: initialDurations,
     chunkPromises: new Map(),
@@ -716,7 +856,6 @@ export function speakWithScholarVoice(
     options
   };
 
-  // Setup periodic progress update ticker
   session.progressInterval = setInterval(() => {
     if (activeSession && activeSession.playbackId === thisPlaybackId && activeSession.isPlaying && !activeSession.isPaused) {
       notifySubscribers(getCurrentProgressState());
@@ -725,13 +864,12 @@ export function speakWithScholarVoice(
 
   activeSession = session;
   options?.onStart?.();
+  notifySubscribers(getCurrentProgressState());
 
-  // If user disabled Scholar Voices in settings, use browser synthesis fallback
   if (session.isBrowserFallback) {
-    speakWithBrowserFallback(text, personaName, genderToUse, options);
+    speakWithBrowserFallback(text, personaName, genderToUse, thisPlaybackId, options);
     return;
   }
 
-  // Start pipelined playback with chunk 0
   playScholarChunk(0, 0);
 }

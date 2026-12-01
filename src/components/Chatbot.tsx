@@ -322,7 +322,7 @@ export default function Chatbot({ userProfile, openSignal, onUpdateProfile }: Ch
     if (!clean) return;
 
     speakWithScholarVoice(clean, {
-      profile: userProfile,
+      profile: currentProfile,
       onStart: () => {
         setSpeakingMessageText(text);
       },
@@ -526,15 +526,20 @@ export default function Chatbot({ userProfile, openSignal, onUpdateProfile }: Ch
     setIsLoading(true);
 
     try {
+      // Exclude leading static assistant greeting before the first user turn
+      const firstUserIdx = messages.findIndex(m => m.role === 'user');
+      const conversationHistory = firstUserIdx >= 0 ? messages.slice(firstUserIdx) : [];
+
       const response = await chatWithSanctuary(
-        userMessage, 
-        messages, 
+        userMessage,
+        conversationHistory,
         recentInquiries
       );
       setMessages(prev => [...prev, { role: 'model', text: response || "I'm sorry, I couldn't find an answer. Let's try reflecting on a different verse." }]);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Chatbot error:", error);
-      setMessages(prev => [...prev, { role: 'model', text: "Forgive me, the connection to the sanctuary was interrupted. Please try again." }]);
+      const errDetail = error?.message ? ` (${String(error.message).slice(0, 140)})` : '';
+      setMessages(prev => [...prev, { role: 'model', text: `Forgive me, the connection to the Sanctuary Scholar was interrupted${errDetail}. Please try asking again.` }]);
     } finally {
       setIsLoading(false);
     }
