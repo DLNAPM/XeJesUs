@@ -171,6 +171,39 @@
         "updatedBy": { "type": "string" }
       },
       "required": ["enabled"]
+    },
+    "CueCardDeck": {
+      "title": "Cue Card Deck",
+      "description": "A user-saved collection of Bible verse cue cards organized under a biblical subject matter for memorization.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "translation": { "type": "string", "maxLength": 40 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "cards": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "reference": { "type": "string" },
+              "testament": { "type": "string", "enum": ["Old Testament", "New Testament", "Ethiopian Canon"] },
+              "book": { "type": "string" },
+              "verseText": { "type": "string" },
+              "connection": { "type": "string" },
+              "memoryCue": { "type": "string" },
+              "keyPhrase": { "type": "string" },
+              "mastery": { "type": "string", "enum": ["learning", "reviewing", "mastered"] },
+              "reviewCount": { "type": "number" }
+            }
+          }
+        },
+        "masteredCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "subject", "cards", "createdAt"]
     }
   },
   "firestore": {
@@ -225,6 +258,10 @@
     "/users/{userId}/then_vs_now/{antiquityId}": {
       "schema": { "type": "object", "properties": { "customName": { "type": "string" }, "query": { "type": "string" }, "title": { "type": "string" }, "category": { "type": "string" } } },
       "description": "User saved Then vs Now antiquities"
+    },
+    "/users/{userId}/cue_card_decks/{deckId}": {
+      "schema": "CueCardDeck",
+      "description": "User saved scripture memorization cue card decks grouped by subject"
     },
     "/then_vs_now/{antiquityId}": {
       "schema": { "type": "object", "properties": { "customName": { "type": "string" }, "query": { "type": "string" }, "title": { "type": "string" }, "category": { "type": "string" } } },

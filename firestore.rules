@@ -147,6 +147,32 @@ service cloud.firestore {
         allow delete: if (isOwner(userId) && !isFrozen()) || isAdmin();
         allow create, update: if (isOwner(userId) && !isFrozen()) || isAdmin();
       }
+
+      // Digital Cue Card Decks (Scripture Memorization)
+      match /cue_card_decks/{deckId} {
+        allow get: if isOwner(userId) && isValidId(deckId);
+        allow list: if isOwner(userId);
+        allow delete: if (isOwner(userId) && isValidId(deckId) && !isFrozen()) || isAdmin();
+
+        function isValidCueCardDeck(data) {
+          return data.keys().hasAll(['userId', 'subject', 'cards', 'createdAt'])
+            && data.keys().hasOnly(['userId', 'subject', 'translation', 'summary', 'cards', 'masteredCount', 'createdAt', 'updatedAt'])
+            && data.userId == userId
+            && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 240
+            && (!('translation' in data.keys()) || (data.translation is string && data.translation.size() <= 40))
+            && (!('summary' in data.keys()) || (data.summary is string && data.summary.size() <= 2000))
+            && data.cards is list && data.cards.size() >= 1 && data.cards.size() <= 40 && data.cards[0] is map
+            && (!('masteredCount' in data.keys()) || (data.masteredCount is int && data.masteredCount >= 0 && data.masteredCount <= 40))
+            && (data.createdAt == request.time || data.createdAt is timestamp)
+            && (!('updatedAt' in data.keys()) || data.updatedAt == request.time || data.updatedAt is timestamp);
+        }
+
+        allow create: if isOwner(userId) && isValidId(deckId) && isValidCueCardDeck(incoming()) && !isFrozen();
+        allow update: if isOwner(userId) && isValidId(deckId) && isValidCueCardDeck(incoming()) && !isFrozen()
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'translation', 'summary', 'cards', 'masteredCount', 'updatedAt']);
+      }
     }
 
     // --- Saved Then vs Now Antiquities (Root) ---

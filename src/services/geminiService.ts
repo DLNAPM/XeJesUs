@@ -1,4 +1,4 @@
-import { Inquiry, LiteraryWorkExport, ThenVsNowData } from "../types";
+import { CueCardSearchResponse, Inquiry, LiteraryWorkExport, ThenVsNowData } from "../types";
 import { reportIncident } from "./incidentService";
 
 // Robust helper that avoids "Failed to execute 'json' on 'Response': Unexpected end of JSON input"
@@ -817,5 +817,34 @@ export async function generateAdScript(params: {
     };
   }
 }
+
+/**
+ * Searches Old & New Testament scriptures related to a subject for Cue Card creation
+ */
+export async function searchCueCardVerses(params: {
+  subject: string;
+  translation?: string;
+  testamentScope?: 'both' | 'old' | 'new';
+  maxVerses?: number;
+}): Promise<CueCardSearchResponse> {
+  try {
+    const result = await safeFetchJson<CueCardSearchResponse>('/api/gemini/cue-cards-search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    return result;
+  } catch (err: any) {
+    console.error('Failed to search Cue Card verses:', err);
+    reportIncident({
+      error: err,
+      service: 'Gemini AI',
+      endpoint: 'searchCueCardVerses (Cue Cards)',
+      details: { subject: params.subject, translation: params.translation, testamentScope: params.testamentScope },
+    }).catch(() => {});
+    throw err;
+  }
+}
+
 
 

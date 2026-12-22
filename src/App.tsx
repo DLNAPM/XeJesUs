@@ -63,7 +63,8 @@ import {
   LogIn,
   Compass,
   Star,
-  Lock
+  Lock,
+  Layers
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from './lib/utils';
@@ -74,6 +75,7 @@ import { UserProfile } from './types';
 import Dashboard from './components/Dashboard';
 import InquiryTool from './components/InquiryTool';
 import ThenVsNow from './components/ThenVsNow';
+import CueCards from './components/CueCards';
 import GroupsList from './components/GroupsList';
 import InquiryDetails from './components/InquiryDetails';
 import HelpModal from './components/HelpModal';
@@ -127,7 +129,7 @@ const safeLocalStorage = {
   }
 };
 
-type Page = 'dashboard' | 'inquiry' | 'then-vs-now' | 'groups' | 'details' | 'reports' | 'settings' | 'glossary' | 'admin' | 'saved-chats' | 'privacy' | 'terms';
+type Page = 'dashboard' | 'inquiry' | 'then-vs-now' | 'cue-cards' | 'groups' | 'details' | 'reports' | 'settings' | 'glossary' | 'admin' | 'saved-chats' | 'privacy' | 'terms';
 
 export default function App() {
   const [user, setUser] = useState<FirebaseUser | null>(null);
@@ -586,12 +588,16 @@ export default function App() {
   };
 
   const navigateToPage = (page: Page, label: string) => {
-    if ((page === 'inquiry' || page === 'then-vs-now') && isTutee) {
+    if ((page === 'inquiry' || page === 'then-vs-now' || page === 'cue-cards') && isTutee) {
       setShowTuteeRestrictedModal(true);
       return;
     }
     if (page === 'inquiry' && isGuest) {
       setShowEnterSanctuaryModal(true);
+      return;
+    }
+    if (page === 'cue-cards' && !isPremium) {
+      setPremiumModal({ isOpen: true, feature: label || 'Cue Cards' });
       return;
     }
     if ((page === 'reports' || page === 'glossary') && !isPremium && !isTutee) {
@@ -909,6 +915,16 @@ export default function App() {
                <Star className="w-2.5 h-2.5 text-amber-400 fill-amber-400 absolute top-1 right-1 drop-shadow-[0_0_4px_rgba(251,191,36,0.8)]" />
              </button>
            )}
+           {!isTutee && (
+             <button 
+               onClick={() => navigateToPage('cue-cards', 'Cue Cards')} 
+               className={cn("p-2 transition-colors relative", currentPage === 'cue-cards' ? "text-accent" : "text-text-primary")}
+               title="Cue Cards (Premium)"
+             >
+               <Layers className="w-5 h-5" />
+               <Star className="w-2.5 h-2.5 text-amber-400 fill-amber-400 absolute top-1 right-1 drop-shadow-[0_0_4px_rgba(251,191,36,0.8)]" />
+             </button>
+           )}
            <button 
              onClick={openSavedChatSessions} 
              className="p-2 transition-colors text-text-primary hover:text-accent"
@@ -1021,6 +1037,13 @@ export default function App() {
               id: 'then-vs-now', 
               label: 'Then vs Now', 
               icon: Compass,
+              isPremiumFeature: true,
+              badge: !isPremium ? 'PREMIUM' : undefined 
+            },
+            { 
+              id: 'cue-cards', 
+              label: 'Cue Cards', 
+              icon: Layers,
               isPremiumFeature: true,
               badge: !isPremium ? 'PREMIUM' : undefined 
             },
@@ -1222,6 +1245,13 @@ export default function App() {
                   Return to Shared Seekings
                 </button>
               </div>
+            )}
+            {currentPage === 'cue-cards' && !isTutee && (
+              <CueCards
+                isPremium={isPremium}
+                onUpgradeRequest={() => setPremiumModal({ isOpen: true, feature: 'Cue Cards' })}
+                userProfile={userProfile}
+              />
             )}
             {currentPage === 'groups' && <GroupsList onSelectInquiry={navigateToDetails} />}
             {currentPage === 'reports' && <Reports />}
@@ -1598,16 +1628,28 @@ export default function App() {
                       </button>
                     </>
                   ) : (
-                    <button 
-                      onClick={() => navigateToPage('then-vs-now', 'Then vs Now')}
-                      className="flex flex-col items-center justify-center p-6 bg-accent/10 rounded-2xl border border-accent/30 gap-3 text-accent hover:bg-accent/20 transition-all col-span-2 shadow-sm"
-                    >
-                      <Compass className="w-6 h-6 text-accent" />
-                      <span className="text-xs font-sans font-bold uppercase tracking-widest text-text-primary flex items-center gap-1.5">
-                        <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0 drop-shadow-[0_0_4px_rgba(251,191,36,0.6)]" />
-                        Then vs Now (Antiquity vs Modern)
-                      </span>
-                    </button>
+                    <>
+                      <button 
+                        onClick={() => navigateToPage('then-vs-now', 'Then vs Now')}
+                        className="flex flex-col items-center justify-center p-5 bg-accent/10 rounded-2xl border border-accent/30 gap-2.5 text-accent hover:bg-accent/20 transition-all shadow-sm"
+                      >
+                        <Compass className="w-6 h-6 text-accent" />
+                        <span className="text-[11px] font-sans font-bold uppercase tracking-wider text-text-primary flex items-center gap-1">
+                          <Star className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" />
+                          Then vs Now
+                        </span>
+                      </button>
+                      <button 
+                        onClick={() => navigateToPage('cue-cards', 'Cue Cards')}
+                        className="flex flex-col items-center justify-center p-5 bg-accent/10 rounded-2xl border border-accent/30 gap-2.5 text-accent hover:bg-accent/20 transition-all shadow-sm"
+                      >
+                        <Layers className="w-6 h-6 text-accent" />
+                        <span className="text-[11px] font-sans font-bold uppercase tracking-wider text-text-primary flex items-center gap-1">
+                          <Star className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" />
+                          Cue Cards
+                        </span>
+                      </button>
+                    </>
                   )}
                   <button 
                     onClick={openSavedChatSessions}

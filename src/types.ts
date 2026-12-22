@@ -260,3 +260,44 @@ export interface ThenVsNowData {
 
   pilgrimTakeaway: string;
 }
+
+export type CueCardTestament = 'Old Testament' | 'New Testament' | 'Ethiopian Canon';
+
+export type CueCardMastery = 'learning' | 'reviewing' | 'mastered';
+
+export interface CueCardVerse {
+  reference: string;
+  testament: CueCardTestament;
+  book: string;
+  verseText: string;
+  connection: string;
+  memoryCue: string;
+  keyPhrase?: string;
+}
+
+export interface CueCardSearchResponse {
+  subject: string;
+  translation: string;
+  summary: string;
+  verses: CueCardVerse[];
+}
+
+export interface CueCardItem extends CueCardVerse {
+  id: string;
+  mastery: CueCardMastery;
+  reviewCount: number;
+  lastReviewedAt?: number | null;
+}
+
+export interface CueCardDeck {
+  id?: string;
+  userId: string;
+  subject: string;
+  translation?: string;
+  summary?: string;
+  cards: CueCardItem[];
+  masteredCount?: number;
+  createdAt: any;
+  updatedAt?: any;
+}
+

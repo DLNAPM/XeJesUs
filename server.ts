@@ -541,6 +541,146 @@ app.post('/api/gemini/subject-search', async (req, res) => {
   }
 });
 
+// 3b. Cue Cards Subject Verse Search (Old & New Testaments + Study Memory Cues)
+app.post('/api/gemini/cue-cards-search', async (req, res) => {
+  try {
+    const rawSubject = String(req.body?.subject || '').trim();
+    if (!rawSubject) {
+      return res.status(400).json({ error: 'A biblical topic or subject is required.' });
+    }
+    const subject = rawSubject.slice(0, 300);
+    const allowedTranslations = ['KJV', 'NKJV', 'ESV', 'NIV', 'NASB'];
+    const rawTranslation = String(req.body?.translation || 'KJV').toUpperCase().trim();
+    const translation = allowedTranslations.includes(rawTranslation) ? rawTranslation : 'KJV';
+    const rawScope = String(req.body?.testamentScope || 'both').toLowerCase().trim();
+    const testamentScope = ['both', 'old', 'new'].includes(rawScope) ? rawScope : 'both';
+    const requestedCount = Math.min(20, Math.max(6, Number(req.body?.maxVerses) || 12));
+
+    const scopeInstruction =
+      testamentScope === 'old'
+        ? 'Focus exclusively on Old Testament passages (and optionally 1 illuminating Ge\'ez Ethiopian canon passage if directly relevant).'
+        : testamentScope === 'new'
+        ? 'Focus exclusively on New Testament passages (Gospels, Acts, Epistles, and Revelation).'
+        : 'Include a rich, balanced selection from BOTH the Old Testament AND the New Testament showing how the Old Testament reveals/foreshadows the truth and the New Testament fulfills/declares it (order Old Testament passages first in canonical order, followed by New Testament passages in canonical order).';
+
+    const prompt = `
+    You are an expert Biblical Scholar, Concordance Researcher, and Scripture Memorization Coach for XeJesUs.
+    A Premium Pilgrim wants to gather all key Bible verses related to the following subject so they can study and hide God's Word in their heart using digital Cue Cards:
+
+    Subject / Topic: "${subject}"
+    Preferred Bible Translation: ${translation}
+    Testament Scope: ${scopeInstruction}
+    Target Number of Verses: Approximately ${requestedCount} high-value, directly relevant verses (return between 8 and ${requestedCount} verses if available in Scripture).
+
+    Strict Guidelines:
+    1. Every verse MUST genuinely exist in Scripture and directly relate to the subject "${subject}". Never invent or misquote verses.
+    2. Provide the accurate full verse text in the ${translation} translation.
+    3. For each verse, return:
+       - "reference": Exact Book Chapter:Verse (e.g., "Exodus 3:14", "Isaiah 43:10-11", "John 8:58").
+       - "testament": Strictly one of "Old Testament", "New Testament", or "Ethiopian Canon".
+       - "book": The Bible book name (e.g., "Exodus", "Isaiah", "John").
+       - "verseText": The accurate scripture text in ${translation} (no surrounding quotes).
+       - "connection": A clear, scholarly 1-2 sentence explanation of how this verse directly addresses the subject (include Hebrew, Greek, or Ge'ez root insight when illuminating, e.g., "Ego Eimi" / "Ehyeh Asher Ehyeh").
+       - "memoryCue": A concise recall question or prompt for the front of a flashcard to jog the pilgrim's memory without giving away the entire verse (e.g., "What eternal claim did Jesus make before Abraham was born?").
+       - "keyPhrase": A short 3-8 word anchor phrase directly from the verse to lock into memory.
+    4. Also provide a 2-sentence "summary" tying together the scriptural witness across the verses for this subject.
+
+    Return ONLY valid JSON matching the requested schema.
+    `;
+
+    const response = await generateWithFallback({
+      contents: prompt,
+      preferredModel: 'gemini-4-hydrogen',
+      config: {
+        responseMimeType: 'application/json',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            subject: { type: Type.STRING },
+            summary: { type: Type.STRING },
+            verses: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  reference: { type: Type.STRING },
+                  testament: { type: Type.STRING },
+                  book: { type: Type.STRING },
+                  verseText: { type: Type.STRING },
+                  connection: { type: Type.STRING },
+                  memoryCue: { type: Type.STRING },
+                  keyPhrase: { type: Type.STRING },
+                },
+                required: ['reference', 'testament', 'book', 'verseText', 'connection', 'memoryCue', 'keyPhrase'],
+              },
+            },
+          },
+          required: ['subject', 'summary', 'verses'],
+        },
+      },
+    });
+
+    const text = response.text || '';
+    if (!text.trim()) {
+      return res.status(502).json({ error: 'No verses returned from Sanctuary Scholar.' });
+    }
+
+    let cleanedText = text.trim();
+    if (cleanedText.startsWith('```json')) {
+      cleanedText = cleanedText.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+    } else if (cleanedText.startsWith('```')) {
+      cleanedText = cleanedText.replace(/^```\s*/, '').replace(/\s*```$/, '');
+    }
+
+    const parsed = JSON.parse(cleanedText);
+    const rawVerses = Array.isArray(parsed?.verses) ? parsed.verses : [];
+
+    // Normalize testament values & deduplicate by reference
+    const seenRefs = new Set<string>();
+    const normalizedVerses = rawVerses
+      .filter((v: any) => v && v.reference && v.verseText)
+      .filter((v: any) => {
+        const key = String(v.reference).trim().toLowerCase();
+        if (seenRefs.has(key)) return false;
+        seenRefs.add(key);
+        return true;
+      })
+      .slice(0, 25)
+      .map((v: any) => {
+        const t = String(v.testament || '').toLowerCase();
+        let testament: 'Old Testament' | 'New Testament' | 'Ethiopian Canon' = 'New Testament';
+        if (t.includes('old')) testament = 'Old Testament';
+        else if (t.includes('ethiopian') || t.includes('enoch') || t.includes('jubilee')) testament = 'Ethiopian Canon';
+        else testament = 'New Testament';
+
+        return {
+          reference: String(v.reference).trim().slice(0, 80),
+          testament,
+          book: String(v.book || '').trim().slice(0, 60),
+          verseText: String(v.verseText).trim().replace(/^["“]|["”]$/g, '').slice(0, 1200),
+          connection: String(v.connection || '').trim().slice(0, 600),
+          memoryCue: String(v.memoryCue || '').trim().slice(0, 260),
+          keyPhrase: String(v.keyPhrase || '').trim().slice(0, 120),
+        };
+      });
+
+    res.json({
+      subject: String(parsed?.subject || subject).trim().slice(0, 200),
+      translation,
+      summary: String(parsed?.summary || '').trim().slice(0, 1200),
+      verses: normalizedVerses,
+    });
+  } catch (error: any) {
+    const parsed = parseGeminiError(error);
+    console.error('Server Cue Cards Search Error:', parsed.message);
+    res.status(parsed.status).json({
+      error: parsed.message || 'Failed to search verses for Cue Cards',
+      status: parsed.status,
+    });
+  }
+});
+
 function pcmToWavBuffer(pcmBuffer: Buffer, sampleRate = 24000, numChannels = 1, bitsPerSample = 16): Buffer {
   const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
   const blockAlign = (numChannels * bitsPerSample) / 8;
