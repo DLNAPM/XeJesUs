@@ -64,7 +64,8 @@ import {
   Compass,
   Star,
   Lock,
-  Layers
+  Layers,
+  Monitor
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from './lib/utils';
@@ -645,7 +646,7 @@ export default function App() {
     }
 
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-bg-primary relative overflow-hidden">
+      <div className="min-h-screen flex flex-col items-center justify-center p-4 pb-24 bg-bg-primary relative overflow-hidden">
         <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1438032005730-c779502df39b?auto=format&fit=crop&q=80&w=2071')] bg-cover bg-center opacity-5"></div>
         
         {/* Help Trigger - Landing */}
@@ -733,6 +734,13 @@ export default function App() {
                 Log into the "Test Drive as Guest" above and Click on the "Play How To" Video once inside
               </p>
             </motion.div>
+
+            <div className="w-full px-5 py-3.5 bg-ui-card border border-ui-border rounded-xl flex items-start gap-3 text-left shadow-sm">
+              <Monitor className="w-4 h-4 text-accent shrink-0 mt-0.5" />
+              <p className="text-xs font-sans text-text-secondary leading-relaxed">
+                <strong className="text-text-primary font-bold">Best Experience:</strong> For the fullest Sanctuary study experience, please use XeJesUs on a desktop, laptop, or tablet rather than a cell phone.
+              </p>
+            </div>
           </div>
 
           {!getAuthService() && (

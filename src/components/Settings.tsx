@@ -1,6 +1,6 @@
 
 import { useState } from 'react';
-import { User, Clock, ChevronRight } from 'lucide-react';
+import { User, Clock, ChevronRight, Monitor } from 'lucide-react';
 import ProfileSettings from './ProfileSettings';
 import DivineUpdates from './DivineUpdates';
 import { cn } from '../lib/utils';
@@ -24,9 +24,25 @@ export default function Settings({ onNavigatePage, userProfile, onUpdateProfile 
 
   return (
     <div className="max-w-5xl mx-auto">
-      <header className="mb-12">
-        <h1 className="text-4xl font-serif text-text-primary mb-2 italic font-bold">Sanctuary Settings</h1>
-        <p className="text-text-secondary italic font-medium">Adjust your pilgrimage parameters and view sacred updates.</p>
+      <header className="mb-8 space-y-4">
+        <div>
+          <h1 className="text-4xl font-serif text-text-primary mb-2 italic font-bold">Sanctuary Settings</h1>
+          <p className="text-text-secondary italic font-medium">Adjust your pilgrimage parameters and view sacred updates.</p>
+        </div>
+
+        <div className="p-4 sm:p-5 rounded-2xl bg-ui-card border border-ui-border flex items-start gap-4 shadow-sm">
+          <div className="w-10 h-10 rounded-xl bg-accent/10 border border-accent/20 flex items-center justify-center text-accent shrink-0">
+            <Monitor className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-xs font-sans font-black uppercase tracking-[0.15em] text-accent mb-1">
+              Recommended Device for Best Experience
+            </h2>
+            <p className="text-sm font-serif italic text-text-primary leading-relaxed">
+              To get the best experience across deep exegeses, Lexicon word lookups, Cue Cards, side-by-side Then vs Now comparisons, and audio narration controls, we recommend using XeJesUs on devices other than a cell phone—such as a desktop computer, laptop, or tablet.
+            </p>
+          </div>
+        </div>
       </header>
 
       <div className="flex flex-col lg:flex-row gap-8">

@@ -1,5 +1,5 @@
 import { motion, AnimatePresence } from 'motion/react';
-import { HelpCircle, X, BookOpen, Search, Users, Sparkles, AlertTriangle, Play, Video } from 'lucide-react';
+import { HelpCircle, X, BookOpen, Search, Users, Sparkles, AlertTriangle, Play, Video, Monitor } from 'lucide-react';
 
 interface HelpModalProps {
   isOpen: boolean;
@@ -65,6 +65,18 @@ export default function HelpModal({ isOpen, onClose }: HelpModalProps) {
                     <h4 className="text-sm font-bold text-text-primary uppercase tracking-tight mb-1">New to the Sanctuary?</h4>
                     <p className="text-sm font-serif italic text-text-secondary leading-relaxed">
                       Click the <span className="font-sans font-bold text-accent inline-flex items-center gap-1 bg-accent/10 px-2 py-0.5 rounded-lg"><Play className="w-3 h-3 fill-current" /> Play How To</span> button in the "Test Drive as Guest" section to watch a guided tour of the app's powerful study features.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-6 bg-ui-card border border-ui-border rounded-3xl flex items-start gap-5 shadow-sm">
+                  <div className="w-12 h-12 rounded-2xl bg-ui-sidebar border border-ui-border flex items-center justify-center text-accent flex-shrink-0">
+                    <Monitor className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-text-primary uppercase tracking-tight mb-1">Recommended Device for Best Experience</h4>
+                    <p className="text-sm font-serif italic text-text-secondary leading-relaxed">
+                      To get the best experience exploring deep exegeses, side-by-side <span className="font-sans font-semibold text-text-primary not-italic">Then vs Now</span> studies, Cue Cards, Lexicon word lookups, and full reports, Pilgrims are encouraged to use XeJesUs on a <span className="font-sans font-bold text-accent not-italic">desktop, laptop, or tablet</span> rather than a cell phone.
                     </p>
                   </div>
                 </div>
