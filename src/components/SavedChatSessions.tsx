@@ -1,7 +1,15 @@
 import { useState, useEffect, useRef } from 'react';
-import { getAuthService, getDbService, collection, query, where, getDocs, deleteDoc, doc, handleFirestoreError, OperationType } from '../lib/firebase';
-import { ChatSession, UserProfile, LiteraryWorkExport } from '../types';
-import { generateLiteraryWorkExport, getThematicImagesForTopic } from '../services/geminiService';
+import { getAuthService, getDbService, collection, query, where, getDocs, handleFirestoreError, OperationType } from '../lib/firebase';
+import { ChatSession, UserProfile, LiteraryWorkExport, Inquiry } from '../types';
+import { chatWithSanctuary, generateLiteraryWorkExport, getThematicImagesForTopic } from '../services/geminiService';
+import {
+  CHAT_SESSIONS_UPDATED_EVENT,
+  fetchAllUserChatSessions,
+  renameChatSession,
+  saveChatSession,
+  deleteChatSession,
+  ChatMessageItem,
+} from '../services/chatSessionService';
 import { 
   speakWithScholarVoice, 
   stopScholarSpeech, 
@@ -39,7 +47,17 @@ import {
   RotateCcw,
   RotateCw,
   Star,
-  Settings as SettingsIcon
+  Settings as SettingsIcon,
+  Edit3,
+  Check,
+  Send,
+  Save,
+  Bot,
+  User,
+  Mic,
+  MicOff,
+  CheckCircle2,
+  AlertCircle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import PremiumOverlay from './PremiumOverlay';
@@ -88,6 +106,29 @@ export default function SavedChatSessions({ userProfile, onSelectSession, onUpda
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
+  // Inline Rename & Delete Confirmation States
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Extend Chat Workspace Modal States
+  const [extendingSession, setExtendingSession] = useState<ChatSession | null>(null);
+  const [extendTitle, setExtendTitle] = useState('');
+  const [isEditingModalTitle, setIsEditingModalTitle] = useState(false);
+  const [extendMessages, setExtendMessages] = useState<ChatMessageItem[]>([]);
+  const [extendInput, setExtendInput] = useState('');
+  const [isSendingExtend, setIsSendingExtend] = useState(false);
+  const [isSavingExtend, setIsSavingExtend] = useState(false);
+  const [hasUnsavedExtendChanges, setHasUnsavedExtendChanges] = useState(false);
+  const [showUnsavedCloseGuard, setShowUnsavedCloseGuard] = useState(false);
+  const [extendFeedback, setExtendFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [isListeningExtend, setIsListeningExtend] = useState(false);
+  const [speakingModalMessageText, setSpeakingModalMessageText] = useState<string | null>(null);
+  const [recentInquiries, setRecentInquiries] = useState<Inquiry[]>([]);
+  const extendScrollRef = useRef<HTMLDivElement>(null);
+
   // Premium Modal
   const [showPremiumModal, setShowPremiumModal] = useState(false);
 
@@ -95,9 +136,33 @@ export default function SavedChatSessions({ userProfile, onSelectSession, onUpda
 
   const isPremium = userProfile?.tier === 'premium' || userProfile?.role === 'admin';
 
+  const showToast = (type: 'success' | 'error', message: string) => {
+    setStatusBanner({ type, message });
+    window.setTimeout(() => {
+      setStatusBanner((prev) => (prev?.message === message ? null : prev));
+    }, 4000);
+  };
+
   useEffect(() => {
     fetchSessions();
+    fetchRecentInquiries();
   }, []);
+
+  useEffect(() => {
+    const handleSessionsUpdated = () => {
+      fetchSessions();
+    };
+    window.addEventListener(CHAT_SESSIONS_UPDATED_EVENT, handleSessionsUpdated);
+    return () => {
+      window.removeEventListener(CHAT_SESSIONS_UPDATED_EVENT, handleSessionsUpdated);
+    };
+  }, [isGuest]);
+
+  useEffect(() => {
+    if (extendScrollRef.current && extendingSession) {
+      extendScrollRef.current.scrollTop = extendScrollRef.current.scrollHeight;
+    }
+  }, [extendMessages, isSendingExtend, extendingSession]);
 
   useEffect(() => {
     const unsubscribe = subscribeScholarSpeechProgress((state) => {
@@ -107,8 +172,10 @@ export default function SavedChatSessions({ userProfile, onSelectSession, onUpda
         // Only clear speakingSessionId if all chunks finished or explicitly stopped
         if (state.totalChunks > 0 && state.currentChunkIndex >= state.totalChunks) {
           setSpeakingSessionId(null);
+          setSpeakingModalMessageText(null);
         } else if (state.currentTime === 0 && state.duration === 0) {
           setSpeakingSessionId(null);
+          setSpeakingModalMessageText(null);
         }
       }
     });
@@ -124,62 +191,15 @@ export default function SavedChatSessions({ userProfile, onSelectSession, onUpda
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const fetchSessions = async () => {
+  const fetchRecentInquiries = async () => {
     const auth = getAuthService();
     const db = getDbService();
-    if (!auth || !auth.currentUser || !db) {
-      if (isGuest) {
-        setSessions(GUEST_SAVED_SESSIONS);
-      }
-      setLoading(false);
-      return;
-    }
-
+    if (!auth || !auth.currentUser || !db || isGuest) return;
     try {
-      const fetchedSessions: ChatSession[] = [];
-
-      // 1. Fetch from user subcollection users/{uid}/chat_sessions
-      try {
-        const qSub = query(collection(db, 'users', auth.currentUser.uid, 'chat_sessions'));
-        const snapSub = await getDocs(qSub);
-        const subSessions = snapSub.docs.map(d => ({ id: d.id, ...d.data() } as ChatSession));
-        fetchedSessions.push(...subSessions);
-      } catch (errSub) {
-        console.warn("Could not fetch user subcollection chat sessions:", errSub);
-      }
-
-      // 2. Fetch from root collection chat_sessions
-      try {
-        const qRoot = query(
-          collection(db, 'chat_sessions'),
-          where('userId', '==', auth.currentUser.uid)
-        );
-        const snapRoot = await getDocs(qRoot);
-        const rootSessions = snapRoot.docs.map(d => ({ id: d.id, ...d.data() } as ChatSession));
-        
-        // Merge unique ones
-        const existingIds = new Set(fetchedSessions.map(s => s.id));
-        for (const r of rootSessions) {
-          if (!existingIds.has(r.id)) {
-            fetchedSessions.push(r);
-          }
-        }
-      } catch (errRoot) {
-        console.warn("Could not fetch root collection chat sessions:", errRoot);
-      }
-
-      // If guest mode, ensure pre-populated flagship sessions are available to explore and listen to
-      if (isGuest) {
-        const existingIds = new Set(fetchedSessions.map(s => s.id));
-        for (const gs of GUEST_SAVED_SESSIONS) {
-          if (!existingIds.has(gs.id)) {
-            fetchedSessions.push(gs);
-          }
-        }
-      }
-      
-      // Sort newest first
-      fetchedSessions.sort((a, b) => {
+      const q = query(collection(db, 'inquiries'), where('userId', '==', auth.currentUser.uid));
+      const snap = await getDocs(q);
+      const inqs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Inquiry));
+      inqs.sort((a, b) => {
         const getMs = (val: any) => {
           if (!val) return 0;
           if (typeof val.toMillis === 'function') return val.toMillis();
@@ -188,8 +208,16 @@ export default function SavedChatSessions({ userProfile, onSelectSession, onUpda
         };
         return getMs(b.createdAt) - getMs(a.createdAt);
       });
+      setRecentInquiries(inqs.slice(0, 5));
+    } catch (err) {
+      console.warn('Could not fetch recent inquiries for session context:', err);
+    }
+  };
 
-      setSessions(fetchedSessions);
+  const fetchSessions = async () => {
+    try {
+      const fetched = await fetchAllUserChatSessions(isGuest);
+      setSessions(fetched);
     } catch (err) {
       if (isGuest) {
         setSessions(GUEST_SAVED_SESSIONS);
@@ -201,26 +229,201 @@ export default function SavedChatSessions({ userProfile, onSelectSession, onUpda
     }
   };
 
-  const deleteSession = async (sessionId: string) => {
-    if (sessionId.startsWith('guest-session-') || isGuest) {
-      setSessions(prev => prev.filter(s => s.id !== sessionId));
+  const startRenameCard = (session: ChatSession) => {
+    if (!session.id) return;
+    setRenamingSessionId(session.id);
+    setRenameDraft(session.name);
+    setConfirmDeleteId(null);
+  };
+
+  const cancelRenameCard = () => {
+    setRenamingSessionId(null);
+    setRenameDraft('');
+  };
+
+  const commitRenameCard = async (sessionId: string) => {
+    const trimmed = renameDraft.trim();
+    if (!trimmed) {
+      showToast('error', 'Session title cannot be empty.');
       return;
     }
-
-    const auth = getAuthService();
-    const db = getDbService();
-    if (!db || !auth || !auth.currentUser) return;
+    setIsRenaming(true);
     try {
-      try {
-        await deleteDoc(doc(db, 'users', auth.currentUser.uid, 'chat_sessions', sessionId));
-      } catch (_) {}
-      try {
-        await deleteDoc(doc(db, 'chat_sessions', sessionId));
-      } catch (_) {}
-      setSessions(prev => prev.filter(s => s.id !== sessionId));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, 'chat_sessions');
+      const res = await renameChatSession(sessionId, trimmed, isGuest);
+      if (res.ok) {
+        setSessions((prev) =>
+          prev.map((s) => (s.id === sessionId ? { ...s, name: res.name, updatedAt: new Date().toISOString() } : s))
+        );
+        if (extendingSession?.id === sessionId) {
+          setExtendingSession((prev) => (prev ? { ...prev, name: res.name } : prev));
+          setExtendTitle(res.name);
+        }
+        setRenamingSessionId(null);
+        setRenameDraft('');
+        showToast('success', `Renamed session to "${res.name}".`);
+      } else {
+        showToast('error', res.error || 'Could not rename this session.');
+      }
+    } finally {
+      setIsRenaming(false);
     }
+  };
+
+  const deleteSession = async (sessionId: string) => {
+    const ok = await deleteChatSession(sessionId, isGuest);
+    if (ok) {
+      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      setConfirmDeleteId(null);
+      if (extendingSession?.id === sessionId) {
+        setExtendingSession(null);
+      }
+      showToast('success', 'Session removed from your sanctuary.');
+    }
+  };
+
+  // Extend Chat Workspace Functions
+  const openExtendChat = (session: ChatSession) => {
+    stopSpeech();
+    setExtendingSession(session);
+    setExtendTitle(session.name);
+    setIsEditingModalTitle(false);
+    setExtendMessages(session.messages.map((m) => ({ role: m.role, text: m.text })));
+    setExtendInput('');
+    setHasUnsavedExtendChanges(false);
+    setShowUnsavedCloseGuard(false);
+    setExtendFeedback(null);
+  };
+
+  const handleCloseExtendModal = (force = false) => {
+    if (!force && hasUnsavedExtendChanges) {
+      setShowUnsavedCloseGuard(true);
+      return;
+    }
+    stopScholarSpeech();
+    setSpeakingModalMessageText(null);
+    setExtendingSession(null);
+    setShowUnsavedCloseGuard(false);
+    setExtendFeedback(null);
+  };
+
+  const handleSendExtendMessage = async () => {
+    if (!extendInput.trim() || isSendingExtend || !extendingSession) return;
+    const userMessage = extendInput.trim();
+    const updatedList: ChatMessageItem[] = [...extendMessages, { role: 'user', text: userMessage }];
+
+    setExtendInput('');
+    setExtendMessages(updatedList);
+    setIsSendingExtend(true);
+    setHasUnsavedExtendChanges(true);
+    setExtendFeedback(null);
+
+    try {
+      let historyForApi = extendMessages.map((m) => ({ role: m.role, text: m.text }));
+      if (historyForApi.length > 0 && historyForApi[0].role === 'model') {
+        historyForApi = historyForApi.slice(1);
+      }
+      const reply = await chatWithSanctuary(userMessage, historyForApi, recentInquiries);
+      setExtendMessages((prev) => [...prev, { role: 'model', text: reply }]);
+    } catch (err) {
+      setExtendMessages((prev) => [
+        ...prev,
+        { role: 'model', text: 'I encountered a disturbance while consulting the Sanctuary archives. Please try again shortly.' },
+      ]);
+    } finally {
+      setIsSendingExtend(false);
+    }
+  };
+
+  const handleSaveExtendedSession = async (closeAfter = false) => {
+    if (!extendingSession || isSavingExtend) return;
+    const cleanTitle = extendTitle.trim() || extendingSession.name;
+    setIsSavingExtend(true);
+    setExtendFeedback(null);
+
+    try {
+      const res = await saveChatSession({
+        sessionId: extendingSession.id,
+        name: cleanTitle,
+        messages: extendMessages,
+        isGuest,
+      });
+
+      if (res.ok) {
+        const updatedSession: ChatSession = {
+          ...extendingSession,
+          id: res.sessionId,
+          name: res.name,
+          messages: res.messages,
+          updatedAt: new Date().toISOString(),
+        };
+        setExtendingSession(updatedSession);
+        setExtendTitle(res.name);
+        setExtendMessages(res.messages);
+        setHasUnsavedExtendChanges(false);
+        setIsEditingModalTitle(false);
+        setShowUnsavedCloseGuard(false);
+        setSessions((prev) =>
+          prev.map((s) => (s.id === res.sessionId ? updatedSession : s))
+        );
+
+        const savedNote = res.trimmed
+          ? 'Saved to session (kept the 100 most recent exchanges).'
+          : 'Extended chat and title saved to this session.';
+
+        if (closeAfter) {
+          handleCloseExtendModal(true);
+          showToast('success', savedNote);
+        } else {
+          setExtendFeedback({ type: 'success', message: savedNote });
+        }
+      } else {
+        setExtendFeedback({ type: 'error', message: res.error || 'Could not save session updates.' });
+      }
+    } finally {
+      setIsSavingExtend(false);
+    }
+  };
+
+  const toggleExtendVoiceDictation = () => {
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setExtendFeedback({ type: 'error', message: 'Voice dictation is not supported in this browser.' });
+      return;
+    }
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.lang = 'en-US';
+      recognition.onstart = () => setIsListeningExtend(true);
+      recognition.onresult = (event: any) => {
+        const transcript = event.results[0][0].transcript;
+        if (transcript) {
+          setExtendInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        }
+        setIsListeningExtend(false);
+      };
+      recognition.onerror = () => setIsListeningExtend(false);
+      recognition.onend = () => setIsListeningExtend(false);
+      recognition.start();
+    } catch {
+      setIsListeningExtend(false);
+    }
+  };
+
+  const speakModalMessage = (text: string) => {
+    if (speakingModalMessageText === text) {
+      stopScholarSpeech();
+      setSpeakingModalMessageText(null);
+      return;
+    }
+    stopSpeech();
+    setSpeakingModalMessageText(text);
+    speakWithScholarVoice(text, {
+      profile: currentProfile,
+      onEnd: () => setSpeakingModalMessageText(null),
+      onError: () => setSpeakingModalMessageText(null),
+    });
   };
 
   // Text-To-Speech Functions
@@ -561,6 +764,39 @@ export default function SavedChatSessions({ userProfile, onSelectSession, onUpda
         </motion.div>
       )}
 
+      {/* Status Banner */}
+      <AnimatePresence>
+        {statusBanner && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className={`mb-6 px-4 py-3 rounded-2xl border flex items-center justify-between gap-3 text-xs font-sans font-semibold shadow-sm ${
+              statusBanner.type === 'success'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                : 'bg-red-500/10 border-red-500/30 text-red-600 dark:text-red-300'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {statusBanner.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              <span>{statusBanner.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStatusBanner(null)}
+              className="p-1 opacity-60 hover:opacity-100 cursor-pointer"
+              aria-label="Dismiss message"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Sessions Grid */}
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -592,13 +828,55 @@ export default function SavedChatSessions({ userProfile, onSelectSession, onUpda
             >
               <div>
                 <div className="flex items-start justify-between gap-3 mb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-xl bg-accent/10 text-accent flex items-center justify-center font-bold">
+                  <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-accent/10 text-accent flex items-center justify-center font-bold shrink-0">
                       <Sparkles className="w-4 h-4" />
                     </div>
-                    <div>
-                      <h3 className="font-serif font-bold text-text-primary text-base leading-snug line-clamp-1">{session.name}</h3>
-                      <div className="flex items-center gap-2 text-[10px] text-text-secondary">
+                    <div className="flex-1 min-w-0">
+                      {renamingSessionId === session.id ? (
+                        <div
+                          className="flex items-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="text"
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            maxLength={200}
+                            autoFocus
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitRenameCard(session.id!);
+                              } else if (e.key === 'Escape') {
+                                cancelRenameCard();
+                              }
+                            }}
+                            placeholder="Enter session title..."
+                            className="flex-1 min-w-0 bg-bg-primary border border-accent rounded-lg px-2.5 py-1 text-sm font-serif font-bold text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+                          />
+                          <button
+                            type="button"
+                            disabled={isRenaming || !renameDraft.trim()}
+                            onClick={() => commitRenameCard(session.id!)}
+                            className="p-1.5 rounded-lg bg-accent text-bg-primary hover:opacity-90 disabled:opacity-40 cursor-pointer shrink-0"
+                            title="Save Title"
+                          >
+                            {isRenaming ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelRenameCard}
+                            className="p-1.5 rounded-lg bg-ui-sidebar text-text-secondary hover:text-text-primary cursor-pointer shrink-0"
+                            title="Cancel Rename"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <h3 className="font-serif font-bold text-text-primary text-base leading-snug line-clamp-1">{session.name}</h3>
+                      )}
+                      <div className="flex items-center gap-2 text-[10px] text-text-secondary mt-0.5">
                         <span className="flex items-center gap-1">
                           <MessageSquare className="w-3 h-3 text-accent" />
                           {session.messages.length} exchanges
@@ -626,20 +904,56 @@ export default function SavedChatSessions({ userProfile, onSelectSession, onUpda
                     </div>
                   </div>
 
-                  <button 
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (window.confirm("Remove this session's records from the sanctuary?")) {
-                        if (speakingSessionId === session.id) stopSpeech();
-                        deleteSession(session.id!);
-                      }
-                    }}
-                    className="p-1.5 text-text-secondary/40 hover:text-red-500 transition-colors cursor-pointer"
-                    title="Delete Session"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {renamingSessionId !== session.id && (
+                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => startRenameCard(session)}
+                        className="p-1.5 rounded-lg text-text-secondary/60 hover:text-accent hover:bg-accent/10 transition-colors cursor-pointer"
+                        title="Rename Session Title"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button 
+                        type="button"
+                        onClick={() => setConfirmDeleteId(confirmDeleteId === session.id ? null : (session.id || null))}
+                        className="p-1.5 rounded-lg text-text-secondary/50 hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
+                        title="Delete Session"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
                 </div>
+
+                {/* Inline Delete Confirmation */}
+                {confirmDeleteId === session.id && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="mb-3 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/25 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="text-red-600 dark:text-red-300 font-medium">Remove this session from the sanctuary?</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (speakingSessionId === session.id) stopSpeech();
+                          deleteSession(session.id!);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-red-500 text-white font-bold text-[11px] hover:bg-red-600 cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-2.5 py-1 rounded-lg bg-ui-card border border-ui-border text-text-secondary font-bold text-[11px] hover:text-text-primary cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Excerpt */}
                 <p className="text-xs text-text-secondary italic line-clamp-2 font-serif bg-ui-sidebar/50 p-3 rounded-xl border border-ui-border/50 mb-4">
@@ -652,19 +966,20 @@ export default function SavedChatSessions({ userProfile, onSelectSession, onUpda
                 className="flex flex-wrap items-center gap-2 pt-3 border-t border-ui-border relative z-10"
                 onClick={(e) => e.stopPropagation()}
               >
-                {/* Resume Session Button */}
-                {onSelectSession && (
-                  <button 
-                    onClick={() => onSelectSession(session)}
-                    className="flex-1 min-w-[90px] py-2 px-3 bg-ui-sidebar hover:bg-accent hover:text-bg-primary text-text-primary rounded-xl text-xs font-bold font-sans uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    Open Chat
-                  </button>
-                )}
+                {/* Extend Chat Button */}
+                <button 
+                  type="button"
+                  onClick={() => openExtendChat(session)}
+                  className="flex-1 min-w-[115px] py-2 px-3 bg-accent text-bg-primary hover:opacity-90 rounded-xl text-xs font-bold font-sans uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                  title="Continue this conversation and save updates back to this session"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  Extend Chat
+                </button>
 
                 {/* Read Audibly Button */}
                 <button 
+                  type="button"
                   onClick={() => speakSession(session)}
                   className={`py-2 px-3 rounded-xl text-xs font-bold font-sans uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
                     speakingSessionId === session.id 
@@ -698,6 +1013,7 @@ export default function SavedChatSessions({ userProfile, onSelectSession, onUpda
 
                 {/* Export as Literary Work PDF Button */}
                 <button 
+                  type="button"
                   onClick={() => handleExportLiteraryWork(session)}
                   className="py-2 px-3 bg-text-primary text-bg-primary hover:opacity-90 rounded-xl text-xs font-bold font-sans uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer"
                   title="Export Session as Professional Literary Work (PDF) - Requires Premium Access"
@@ -711,6 +1027,314 @@ export default function SavedChatSessions({ userProfile, onSelectSession, onUpda
           ))}
         </div>
       )}
+
+      {/* Extend Saved Chat Session Workspace Modal */}
+      <AnimatePresence>
+        {extendingSession && (
+          <div className="fixed inset-0 z-[140] bg-text-primary/60 backdrop-blur-md flex items-center justify-center p-3 sm:p-6">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 16 }}
+              className="bg-bg-primary w-full max-w-3xl h-[88vh] max-h-[820px] rounded-[2rem] border border-ui-border shadow-2xl flex flex-col overflow-hidden"
+            >
+              {/* Modal Header with Editable Title & Save to Session */}
+              <div className="px-5 py-4 bg-ui-card border-b border-ui-border flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 flex-1 min-w-0">
+                  <div className="w-10 h-10 rounded-2xl bg-accent/15 text-accent flex items-center justify-center shrink-0">
+                    <Sparkles className="w-5 h-5" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    {isEditingModalTitle ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={extendTitle}
+                          onChange={(e) => {
+                            setExtendTitle(e.target.value);
+                            setHasUnsavedExtendChanges(true);
+                          }}
+                          maxLength={200}
+                          autoFocus
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              setIsEditingModalTitle(false);
+                            } else if (e.key === 'Escape') {
+                              setExtendTitle(extendingSession.name);
+                              setIsEditingModalTitle(false);
+                            }
+                          }}
+                          placeholder="Session Title..."
+                          className="flex-1 min-w-0 bg-bg-primary border border-accent rounded-lg px-2.5 py-1 text-base font-serif font-bold text-text-primary focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingModalTitle(false)}
+                          className="p-1.5 rounded-lg bg-accent text-bg-primary hover:opacity-90 cursor-pointer"
+                          title="Confirm Title"
+                        >
+                          <Check className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 min-w-0">
+                        <h3 className="font-serif font-bold text-text-primary text-base sm:text-lg truncate">
+                          {extendTitle || extendingSession.name}
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingModalTitle(true)}
+                          className="p-1 rounded-lg text-text-secondary hover:text-accent hover:bg-accent/10 transition-colors cursor-pointer shrink-0"
+                          title="Rename Session Title"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2 text-[11px] text-text-secondary mt-0.5 flex-wrap">
+                      <span>{extendMessages.length} / 100 exchanges</span>
+                      {hasUnsavedExtendChanges && (
+                        <>
+                          <span>•</span>
+                          <span className="text-amber-600 dark:text-amber-400 font-semibold">Unsaved changes</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {onSelectSession && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const snapshot: ChatSession = {
+                          ...extendingSession,
+                          name: extendTitle.trim() || extendingSession.name,
+                          messages: extendMessages,
+                        };
+                        handleCloseExtendModal(true);
+                        onSelectSession(snapshot);
+                      }}
+                      className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-ui-sidebar border border-ui-border text-text-secondary hover:text-text-primary text-[11px] font-bold uppercase tracking-wider transition-all cursor-pointer"
+                      title="Open in floating Scholar widget"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Widget
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleSaveExtendedSession(false)}
+                    disabled={isSavingExtend || isSendingExtend}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-sm cursor-pointer disabled:opacity-50 ${
+                      hasUnsavedExtendChanges
+                        ? 'bg-accent text-bg-primary hover:opacity-90'
+                        : 'bg-ui-sidebar border border-ui-border text-text-primary hover:border-accent'
+                    }`}
+                  >
+                    {isSavingExtend ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isSavingExtend ? 'Saving...' : 'Save to Session'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCloseExtendModal(false)}
+                    className="p-2 text-text-secondary hover:text-text-primary rounded-xl hover:bg-ui-sidebar transition-colors cursor-pointer"
+                    title="Close"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Unsaved Close Confirmation Bar */}
+              {showUnsavedCloseGuard && (
+                <div className="px-5 py-3 bg-amber-500/10 border-b border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-text-primary">
+                    You have unsaved extensions or title edits for this session.
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isSavingExtend}
+                      onClick={() => handleSaveExtendedSession(true)}
+                      className="px-3 py-1.5 rounded-lg bg-accent text-bg-primary font-bold hover:opacity-90 cursor-pointer"
+                    >
+                      Save & Close
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCloseExtendModal(true)}
+                      className="px-3 py-1.5 rounded-lg bg-red-500/15 text-red-600 dark:text-red-300 font-bold hover:bg-red-500/25 cursor-pointer"
+                    >
+                      Discard
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowUnsavedCloseGuard(false)}
+                      className="px-3 py-1.5 rounded-lg bg-ui-card border border-ui-border text-text-secondary font-bold cursor-pointer"
+                    >
+                      Keep Editing
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Feedback Banner inside Modal */}
+              {extendFeedback && (
+                <div
+                  className={`px-5 py-2.5 border-b text-xs font-medium flex items-center justify-between gap-2 ${
+                    extendFeedback.type === 'success'
+                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-red-500/10 border-red-500/25 text-red-600 dark:text-red-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    {extendFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{extendFeedback.message}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setExtendFeedback(null)}
+                    className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Conversation Transcript */}
+              <div
+                ref={extendScrollRef}
+                className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 bg-ui-sidebar/20"
+              >
+                {extendMessages.map((msg, idx) => (
+                  <div
+                    key={idx}
+                    className={`flex gap-3 max-w-[88%] ${
+                      msg.role === 'user' ? 'ml-auto flex-row-reverse' : 'mr-auto'
+                    }`}
+                  >
+                    <div
+                      className={`w-8 h-8 rounded-full shrink-0 flex items-center justify-center ${
+                        msg.role === 'user'
+                          ? 'bg-accent/15 text-accent'
+                          : 'bg-ui-card border border-ui-border text-text-secondary'
+                      }`}
+                    >
+                      {msg.role === 'user' ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
+                    </div>
+                    <div
+                      className={`p-3.5 rounded-2xl text-sm leading-relaxed relative pr-9 whitespace-pre-wrap ${
+                        msg.role === 'user'
+                          ? 'bg-accent text-bg-primary rounded-tr-none'
+                          : 'bg-ui-card border border-ui-border text-text-primary rounded-tl-none font-serif'
+                      }`}
+                    >
+                      {msg.text}
+                      <button
+                        type="button"
+                        onClick={() => speakModalMessage(msg.text)}
+                        className={`absolute top-2.5 right-2.5 p-1 rounded-md opacity-70 hover:opacity-100 transition-opacity cursor-pointer ${
+                          msg.role === 'user'
+                            ? 'text-bg-primary hover:bg-black/10'
+                            : 'text-text-secondary hover:bg-ui-sidebar'
+                        }`}
+                        title={speakingModalMessageText === msg.text ? 'Stop Reading' : 'Read Aloud'}
+                      >
+                        {speakingModalMessageText === msg.text ? (
+                          <VolumeX className="w-3.5 h-3.5 animate-pulse text-red-400" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {isSendingExtend && (
+                  <div className="flex gap-3 max-w-[85%] mr-auto">
+                    <div className="w-8 h-8 rounded-full bg-ui-card border border-ui-border text-text-secondary flex items-center justify-center">
+                      <Bot className="w-4 h-4" />
+                    </div>
+                    <div className="bg-ui-card border border-ui-border px-4 py-3 rounded-2xl rounded-tl-none flex items-center gap-2 text-xs text-text-secondary font-serif italic">
+                      <Loader2 className="w-4 h-4 animate-spin text-accent" />
+                      <span>Sanctuary Scholar is reflecting on this dialogue...</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Follow-up Composer */}
+              <div className="p-4 sm:p-5 bg-ui-card border-t border-ui-border">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSendExtendMessage();
+                  }}
+                  className="relative flex items-center gap-2"
+                >
+                  <div className="relative flex-1">
+                    <input
+                      type="text"
+                      value={extendInput}
+                      onChange={(e) => setExtendInput(e.target.value)}
+                      placeholder={
+                        isListeningExtend
+                          ? 'Listening to your voice...'
+                          : 'Continue this saved dialogue with the Sanctuary Scholar...'
+                      }
+                      disabled={isSendingExtend}
+                      className={`w-full bg-bg-primary border rounded-2xl py-3 pl-4 pr-24 text-sm focus:outline-none focus:border-accent transition-all font-serif ${
+                        isListeningExtend
+                          ? 'border-accent ring-2 ring-accent/30 animate-pulse placeholder:text-accent font-sans'
+                          : 'border-ui-border'
+                      }`}
+                    />
+                    <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={toggleExtendVoiceDictation}
+                        className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
+                          isListeningExtend
+                            ? 'bg-red-500 text-white animate-bounce'
+                            : 'bg-ui-sidebar border border-ui-border text-text-secondary hover:text-accent'
+                        }`}
+                        title={isListeningExtend ? 'Stop Listening' : 'Dictate with Voice'}
+                      >
+                        {isListeningExtend ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!extendInput.trim() || isSendingExtend}
+                        className="w-8 h-8 rounded-xl bg-accent text-bg-primary flex items-center justify-center hover:opacity-90 disabled:opacity-30 transition-all cursor-pointer"
+                        title="Send follow-up question"
+                      >
+                        <Send className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </form>
+                <p className="text-[11px] text-text-secondary mt-2 flex items-center justify-between gap-2 flex-wrap">
+                  <span>Ask follow-up questions to extend this session, then click <strong>Save to Session</strong> to preserve them.</span>
+                  {isGuest && (
+                    <span className="text-amber-600 dark:text-amber-400">Guest mode: updates stay for this visit.</span>
+                  )}
+                </p>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Literary Work PDF Preview Modal */}
       <AnimatePresence>

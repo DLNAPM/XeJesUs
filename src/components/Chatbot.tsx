@@ -30,10 +30,20 @@ import {
   Image as ImageIcon,
   RotateCcw,
   RotateCw,
-  Star
+  Star,
+  Edit3,
+  Check,
+  CheckCircle2
 } from 'lucide-react';
-import { getAuthService, getDbService, collection, query, where, orderBy, limit, getDocs, setDoc, doc, serverTimestamp, deleteDoc, handleFirestoreError, OperationType } from '../lib/firebase';
+import { getAuthService, getDbService, collection, query, where, getDocs } from '../lib/firebase';
 import { chatWithSanctuary, generateLiteraryWorkExport, getThematicImagesForTopic } from '../services/geminiService';
+import {
+  CHAT_SESSIONS_UPDATED_EVENT,
+  fetchAllUserChatSessions,
+  saveChatSession,
+  renameChatSession,
+  deleteChatSession,
+} from '../services/chatSessionService';
 import { Inquiry, UserProfile, ChatSession, LiteraryWorkExport } from '../types';
 import { cn } from '../lib/utils';
 import PremiumOverlay from './PremiumOverlay';
@@ -80,9 +90,15 @@ export default function Chatbot({ userProfile, openSignal, onUpdateProfile }: Ch
   const [view, setView] = useState<'chat' | 'sessions'>('chat');
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+  const [currentSessionName, setCurrentSessionName] = useState<string>('');
   const [isSaving, setIsSaving] = useState(false);
   const [sessionName, setSessionName] = useState('');
   const [showSaveNaming, setShowSaveNaming] = useState(false);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   
   // Audio Speech (Text-to-Speech & Speech-to-Text) States
   const [speakingSessionId, setSpeakingSessionId] = useState<string | null>(null);
@@ -203,6 +219,22 @@ export default function Chatbot({ userProfile, openSignal, onUpdateProfile }: Ch
       fetchSessions().catch(err => console.error("Error in fetchSessions:", err));
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    const handleSessionsUpdated = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      fetchSessions().catch(err => console.error("Error syncing sessions:", err));
+      if (detail?.action === 'rename' && detail?.sessionId && detail.sessionId === currentSessionId && detail.name) {
+        setCurrentSessionName(detail.name);
+      }
+      if (detail?.action === 'delete' && detail?.sessionId && detail.sessionId === currentSessionId) {
+        setCurrentSessionId(null);
+        setCurrentSessionName('');
+      }
+    };
+    window.addEventListener(CHAT_SESSIONS_UPDATED_EVENT, handleSessionsUpdated);
+    return () => window.removeEventListener(CHAT_SESSIONS_UPDATED_EVENT, handleSessionsUpdated);
+  }, [currentSessionId, userProfile]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -374,35 +406,22 @@ export default function Chatbot({ userProfile, openSignal, onUpdateProfile }: Ch
     }
   };
 
-  const fetchSessions = async () => {
+  const isGuestMode = () => {
     const auth = getAuthService();
-    const db = getDbService();
-    const isGuest = Boolean(auth?.currentUser?.isAnonymous || userProfile?.email === 'guest@xejesus.app');
+    return Boolean(auth?.currentUser?.isAnonymous || userProfile?.email === 'guest@xejesus.app');
+  };
 
-    if (!auth || !auth.currentUser || !db) {
-      if (isGuest) {
-        setSessions(GUEST_SAVED_SESSIONS);
-      }
-      return;
-    }
+  const triggerSaveToast = (msg: string) => {
+    setSaveToast(msg);
+    window.setTimeout(() => {
+      setSaveToast((prev) => (prev === msg ? null : prev));
+    }, 3500);
+  };
 
+  const fetchSessions = async () => {
+    const isGuest = isGuestMode();
     try {
-      const q = query(
-        collection(db, 'users', auth.currentUser.uid, 'chat_sessions'),
-        orderBy('createdAt', 'desc')
-      );
-      const snap = await getDocs(q);
-      const fetchedSessions = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as ChatSession));
-      
-      if (isGuest) {
-        const existingIds = new Set(fetchedSessions.map(s => s.id));
-        for (const gs of GUEST_SAVED_SESSIONS) {
-          if (!existingIds.has(gs.id)) {
-            fetchedSessions.push(gs);
-          }
-        }
-      }
-
+      const fetchedSessions = await fetchAllUserChatSessions(isGuest);
       setSessions(fetchedSessions);
     } catch (error) {
       if (isGuest) {
@@ -413,73 +432,94 @@ export default function Chatbot({ userProfile, openSignal, onUpdateProfile }: Ch
     }
   };
 
-  const saveCurrentSession = async () => {
-    const auth = getAuthService();
-    const db = getDbService();
-    if (!auth || !auth.currentUser || !db || messages.length <= 1) return;
+  const openSaveOverlay = () => {
+    setSessionName(currentSessionName || '');
+    setShowSaveNaming(true);
+  };
+
+  const saveCurrentSession = async (saveAsNew = false) => {
+    if (messages.length <= 1) return;
+    const isGuest = isGuestMode();
 
     setIsSaving(true);
-    const generateUUID = () => {
-      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-        return crypto.randomUUID();
-      }
-      return Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15) + Date.now().toString(36);
-    };
-    const sessionId = currentSessionId || generateUUID();
-    const path = `users/${auth.currentUser.uid}/chat_sessions/${sessionId}`;
-
     try {
-      const sessionData: Partial<ChatSession> = {
-        userId: auth.currentUser.uid,
-        name: sessionName || `Study ${new Date().toLocaleDateString()}`,
-        messages: messages,
-        createdAt: currentSessionId ? undefined : serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      
-      // Filter out undefined for create/update
-      const cleanData = Object.fromEntries(Object.entries(sessionData).filter(([_, v]) => v !== undefined));
+      const targetId = saveAsNew ? null : currentSessionId;
+      const resolvedTitle =
+        sessionName.trim() ||
+        (!saveAsNew && currentSessionName ? currentSessionName : '') ||
+        `Study ${new Date().toLocaleDateString()}`;
 
-      await setDoc(doc(db, path), cleanData, { merge: true });
-      setCurrentSessionId(sessionId);
-      setShowSaveNaming(false);
-      setSessionName('');
-      fetchSessions();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
+      const res = await saveChatSession({
+        sessionId: targetId,
+        name: resolvedTitle,
+        messages,
+        isGuest,
+      });
+
+      if (res.ok) {
+        setCurrentSessionId(res.sessionId);
+        setCurrentSessionName(res.name);
+        setShowSaveNaming(false);
+        setSessionName(res.name);
+        await fetchSessions();
+        triggerSaveToast(targetId ? `Updated "${res.name}"` : `Saved "${res.name}"`);
+      }
     } finally {
       setIsSaving(false);
     }
   };
 
+  const commitRenameSession = async (sessionId: string) => {
+    const trimmed = renameDraft.trim();
+    if (!trimmed) return;
+    setIsRenaming(true);
+    try {
+      const res = await renameChatSession(sessionId, trimmed, isGuestMode());
+      if (res.ok) {
+        setSessions((prev) =>
+          prev.map((s) => (s.id === sessionId ? { ...s, name: res.name, updatedAt: new Date().toISOString() } : s))
+        );
+        if (currentSessionId === sessionId) {
+          setCurrentSessionName(res.name);
+        }
+        setRenamingSessionId(null);
+        setRenameDraft('');
+      }
+    } finally {
+      setIsRenaming(false);
+    }
+  };
+
   const loadSession = (session: ChatSession) => {
-    setMessages(session.messages);
+    setMessages(session.messages.map(m => ({ role: m.role, text: m.text })));
     setCurrentSessionId(session.id || null);
+    setCurrentSessionName(session.name || '');
+    setSessionName(session.name || '');
+    setShowSaveNaming(false);
     setView('chat');
   };
 
   const deleteSession = async (sessionId: string) => {
-    const auth = getAuthService();
-    const db = getDbService();
-    if (!auth || !auth.currentUser || !db) return;
-
-    const path = `users/${auth.currentUser.uid}/chat_sessions/${sessionId}`;
-    try {
-      await deleteDoc(doc(db, path));
+    const ok = await deleteChatSession(sessionId, isGuestMode());
+    if (ok) {
+      setConfirmDeleteId(null);
       if (currentSessionId === sessionId) {
         setCurrentSessionId(null);
+        setCurrentSessionName('');
+        setSessionName('');
         setMessages([
           { role: 'model', text: "Greetings, pilgrim. I am here to help you reflect on your recent seekings and see how they apply to your life today. How can I assist your study?" }
         ]);
       }
       fetchSessions();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, path);
     }
   };
 
   const startNewChat = () => {
     setCurrentSessionId(null);
+    setCurrentSessionName('');
+    setSessionName('');
+    setShowSaveNaming(false);
     setMessages([
       { role: 'model', text: "Greetings, pilgrim. I am here to help you reflect on your recent seekings and see how they apply to your life today. How can I assist your study?" }
     ]);
@@ -563,11 +603,13 @@ export default function Chatbot({ userProfile, openSignal, onUpdateProfile }: Ch
                 <div className="w-10 h-10 rounded-full bg-bg-primary/20 flex items-center justify-center text-bg-primary">
                   <Bot className="w-6 h-6" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h3 className="text-bg-primary font-serif font-bold italic">Sanctuary Scholar</h3>
-                  <div className="flex items-center gap-1">
-                    <div className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse"></div>
-                    <span className="text-[10px] text-bg-primary/70 uppercase font-black tracking-wider">Premium Service</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <div className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse shrink-0"></div>
+                    <span className="text-[10px] text-bg-primary/80 uppercase font-black tracking-wider truncate max-w-[180px]">
+                      {currentSessionName ? `Session: ${currentSessionName}` : 'Premium Service'}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -668,27 +710,51 @@ export default function Chatbot({ userProfile, openSignal, onUpdateProfile }: Ch
                         className="absolute bottom-0 left-0 right-0 p-4 bg-ui-sidebar border-t border-ui-border z-10 shadow-lg"
                       >
                         <div className="flex flex-col gap-3">
-                          <p className="text-xs font-bold text-text-secondary uppercase tracking-wider">Save Chat Session</p>
+                          <p className="text-xs font-bold text-text-secondary uppercase tracking-wider">
+                            {currentSessionId ? 'Update & Rename Saved Session' : 'Save Chat Session'}
+                          </p>
                           <input 
                             type="text"
                             value={sessionName}
                             onChange={(e) => setSessionName(e.target.value)}
+                            maxLength={200}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                saveCurrentSession(false);
+                              } else if (e.key === 'Escape') {
+                                setShowSaveNaming(false);
+                              }
+                            }}
                             placeholder="Study Session Name..."
                             className="bg-ui-card border border-ui-border p-2 rounded-xl text-sm focus:outline-none focus:border-accent"
                             autoFocus
                           />
                           <div className="flex gap-2">
                             <button 
-                              onClick={saveCurrentSession}
+                              type="button"
+                              onClick={() => saveCurrentSession(false)}
                               disabled={isSaving}
-                              className="flex-1 bg-accent text-bg-primary py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50"
+                              className="flex-1 bg-accent text-bg-primary py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-50 cursor-pointer"
                             >
                               {isSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
-                              Save Session
+                              {currentSessionId ? 'Save to Session' : 'Save Session'}
                             </button>
+                            {currentSessionId && (
+                              <button
+                                type="button"
+                                onClick={() => saveCurrentSession(true)}
+                                disabled={isSaving}
+                                className="px-3 bg-ui-card border border-ui-border text-text-primary py-2 rounded-xl text-xs font-bold hover:border-accent disabled:opacity-50 cursor-pointer"
+                                title="Save a separate copy as a new session"
+                              >
+                                As New
+                              </button>
+                            )}
                             <button 
+                              type="button"
                               onClick={() => setShowSaveNaming(false)}
-                              className="px-3 bg-ui-card border border-ui-border text-text-secondary py-2 rounded-xl text-xs font-bold"
+                              className="px-3 bg-ui-card border border-ui-border text-text-secondary py-2 rounded-xl text-xs font-bold cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -700,18 +766,26 @@ export default function Chatbot({ userProfile, openSignal, onUpdateProfile }: Ch
 
                   {/* Input and Save Action */}
                   <div className="p-4 border-t border-ui-border bg-ui-sidebar/50">
-                    <div className="flex items-center gap-2 mb-3">
+                    {saveToast && (
+                      <div className="mb-2 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{saveToast}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2 mb-3 flex-wrap">
                       <button 
-                        onClick={() => setShowSaveNaming(true)}
+                        type="button"
+                        onClick={openSaveOverlay}
                         disabled={messages.length <= 1 || showSaveNaming}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent/10 text-accent text-[10px] font-bold uppercase tracking-wider hover:bg-accent/20 transition-all disabled:opacity-30"
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent/10 text-accent text-[10px] font-bold uppercase tracking-wider hover:bg-accent/20 transition-all disabled:opacity-30 cursor-pointer"
                       >
                         <Save className="w-3 h-3" />
-                        Save Transcript
+                        {currentSessionId ? 'Save to Session' : 'Save Transcript'}
                       </button>
                       <button 
+                        type="button"
                         onClick={startNewChat}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-ui-card border border-ui-border text-text-secondary text-[10px] font-bold uppercase tracking-wider hover:bg-ui-border transition-all"
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-ui-card border border-ui-border text-text-secondary text-[10px] font-bold uppercase tracking-wider hover:bg-ui-border transition-all cursor-pointer"
                       >
                         <PlusCircle className="w-3 h-3" />
                         New Chat
@@ -878,95 +952,186 @@ export default function Chatbot({ userProfile, openSignal, onUpdateProfile }: Ch
                       <div 
                         key={session.id}
                         className={cn(
-                          "group p-3 rounded-2xl border border-ui-border bg-ui-card hover:border-accent transition-all cursor-pointer flex items-center justify-between gap-2",
+                          "group p-3 rounded-2xl border border-ui-border bg-ui-card hover:border-accent transition-all cursor-pointer flex flex-col gap-2",
                           currentSessionId === session.id && "border-accent ring-1 ring-accent/20",
                           speakingSessionId === session.id && "border-accent bg-accent/5 ring-1 ring-accent/30"
                         )}
-                        onClick={() => loadSession(session)}
+                        onClick={() => {
+                          if (renamingSessionId !== session.id) {
+                            loadSession(session);
+                          }
+                        }}
                       >
-                        <div className="flex-1 min-w-0 pr-1">
-                          <h5 className="text-sm font-serif font-bold text-text-primary truncate">{session.name}</h5>
-                          <p className="text-[10px] text-text-secondary">
-                            {session.messages.length} messages • {(() => {
-                              try {
-                                const parseTime = (val: any) => {
-                                  if (!val) return null;
-                                  if (typeof val.toDate === 'function') return val.toDate();
-                                  if (val.seconds !== undefined) return new Date(val.seconds * 1000);
-                                  const d = new Date(val);
-                                  return isNaN(d.getTime()) ? null : d;
-                                };
-                                const d = parseTime(session.updatedAt) || parseTime(session.createdAt) || new Date();
-                                return d.toLocaleDateString();
-                              } catch (err) {
-                                return new Date().toLocaleDateString();
-                              }
-                            })()}
-                          </p>
-                        </div>
-                        
-                        <div className="flex items-center gap-1 flex-shrink-0">
-                          {/* Read Audibly Button */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              speakSession(session);
-                            }}
-                            className={cn(
-                              "px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all",
-                              speakingSessionId === session.id
-                                ? "bg-accent text-bg-primary shadow-sm"
-                                : "bg-accent/10 text-accent hover:bg-accent/20"
-                            )}
-                            title={speakingSessionId === session.id ? (isPaused ? "Resume Reading" : "Pause / Stop Reading") : "Read Session Audibly"}
-                          >
-                            {speakingSessionId === session.id ? (
-                              <>
-                                <VolumeX className="w-3.5 h-3.5 animate-pulse" />
-                                <span className="text-[10px] uppercase tracking-wider">{isPaused ? 'Paused' : 'Stop'}</span>
-                              </>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex-1 min-w-0 pr-1">
+                            {renamingSessionId === session.id ? (
+                              <div
+                                className="flex items-center gap-1"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <input
+                                  type="text"
+                                  value={renameDraft}
+                                  onChange={(e) => setRenameDraft(e.target.value)}
+                                  maxLength={200}
+                                  autoFocus
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      commitRenameSession(session.id!);
+                                    } else if (e.key === 'Escape') {
+                                      setRenamingSessionId(null);
+                                      setRenameDraft('');
+                                    }
+                                  }}
+                                  className="flex-1 min-w-0 bg-bg-primary border border-accent rounded-lg px-2 py-1 text-xs font-serif font-bold text-text-primary focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isRenaming || !renameDraft.trim()}
+                                  onClick={() => commitRenameSession(session.id!)}
+                                  className="p-1 rounded-lg bg-accent text-bg-primary hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                                  title="Save Title"
+                                >
+                                  {isRenaming ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRenamingSessionId(null);
+                                    setRenameDraft('');
+                                  }}
+                                  className="p-1 rounded-lg bg-ui-sidebar text-text-secondary hover:text-text-primary cursor-pointer"
+                                  title="Cancel"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
                             ) : (
-                              <>
-                                <Volume2 className="w-3.5 h-3.5" />
-                                <span className="text-[10px] uppercase tracking-wider">Listen</span>
-                              </>
+                              <h5 className="text-sm font-serif font-bold text-text-primary truncate">{session.name}</h5>
                             )}
-                          </button>
+                            <p className="text-[10px] text-text-secondary">
+                              {session.messages.length} messages • {(() => {
+                                try {
+                                  const parseTime = (val: any) => {
+                                    if (!val) return null;
+                                    if (typeof val.toDate === 'function') return val.toDate();
+                                    if (val.seconds !== undefined) return new Date(val.seconds * 1000);
+                                    const d = new Date(val);
+                                    return isNaN(d.getTime()) ? null : d;
+                                  };
+                                  const d = parseTime(session.updatedAt) || parseTime(session.createdAt) || new Date();
+                                  return d.toLocaleDateString();
+                                } catch (err) {
+                                  return new Date().toLocaleDateString();
+                                }
+                              })()}
+                            </p>
+                          </div>
+                          
+                          {renamingSessionId !== session.id && (
+                            <div className="flex items-center gap-1 flex-shrink-0">
+                              {/* Rename Session Button */}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenamingSessionId(session.id || null);
+                                  setRenameDraft(session.name);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="w-7 h-7 rounded-lg flex items-center justify-center text-text-secondary/60 hover:bg-accent/10 hover:text-accent transition-all cursor-pointer"
+                                title="Rename Session"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
 
-                          {/* Export PDF Button */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleExportLiteraryWork(session);
-                            }}
-                            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-text-primary text-bg-primary hover:opacity-90 transition-all cursor-pointer"
-                            title="Export Session as Professional Literary Work (PDF) - Requires Premium Access"
-                          >
-                            <FileText className="w-3.5 h-3.5 text-accent" />
-                            <span className="text-[10px] uppercase tracking-wider">PDF</span>
-                            <Star className="w-2.5 h-2.5 text-amber-400 fill-amber-400 drop-shadow-[0_0_3px_rgba(251,191,36,0.8)] shrink-0" />
-                          </button>
+                              {/* Read Audibly Button */}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  speakSession(session);
+                                }}
+                                className={cn(
+                                  "px-2 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all cursor-pointer",
+                                  speakingSessionId === session.id
+                                    ? "bg-accent text-bg-primary shadow-sm"
+                                    : "bg-accent/10 text-accent hover:bg-accent/20"
+                                )}
+                                title={speakingSessionId === session.id ? (isPaused ? "Resume Reading" : "Pause / Stop Reading") : "Read Session Audibly"}
+                              >
+                                {speakingSessionId === session.id ? (
+                                  <>
+                                    <VolumeX className="w-3.5 h-3.5 animate-pulse" />
+                                    <span className="text-[10px] uppercase tracking-wider">{isPaused ? 'Paused' : 'Stop'}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Volume2 className="w-3.5 h-3.5" />
+                                    <span className="text-[10px] uppercase tracking-wider">Listen</span>
+                                  </>
+                                )}
+                              </button>
 
-                          {/* Delete Session Button */}
-                          <button 
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (speakingSessionId === session.id) {
-                                stopSpeech();
-                              }
-                              if (window.confirm("Remove this session's records from the sanctuary?")) {
-                                deleteSession(session.id!);
-                              }
-                            }}
-                            className="w-8 h-8 rounded-lg flex items-center justify-center text-red-500/50 hover:bg-red-500/10 hover:text-red-500 transition-all opacity-80 md:opacity-0 group-hover:opacity-100"
-                            title="Delete Session"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                              {/* Export PDF Button */}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleExportLiteraryWork(session);
+                                }}
+                                className="px-2 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-text-primary text-bg-primary hover:opacity-90 transition-all cursor-pointer"
+                                title="Export Session as Professional Literary Work (PDF) - Requires Premium Access"
+                              >
+                                <FileText className="w-3.5 h-3.5 text-accent" />
+                                <span className="text-[10px] uppercase tracking-wider">PDF</span>
+                                <Star className="w-2.5 h-2.5 text-amber-400 fill-amber-400 drop-shadow-[0_0_3px_rgba(251,191,36,0.8)] shrink-0" />
+                              </button>
+
+                              {/* Delete Session Button */}
+                              <button 
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteId(confirmDeleteId === session.id ? null : (session.id || null));
+                                }}
+                                className="w-7 h-7 rounded-lg flex items-center justify-center text-red-500/50 hover:bg-red-500/10 hover:text-red-500 transition-all cursor-pointer"
+                                title="Delete Session"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
                         </div>
+
+                        {confirmDeleteId === session.id && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="px-2.5 py-1.5 rounded-xl bg-red-500/10 border border-red-500/25 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="text-red-600 dark:text-red-300 font-medium">Remove session?</span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (speakingSessionId === session.id) stopSpeech();
+                                  deleteSession(session.id!);
+                                }}
+                                className="px-2 py-0.5 rounded-md bg-red-500 text-white font-bold cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2 py-0.5 rounded-md bg-ui-card border border-ui-border text-text-secondary font-bold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     ))
                   )}
