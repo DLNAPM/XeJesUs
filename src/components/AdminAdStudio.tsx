@@ -46,7 +46,9 @@ import {
   BarChart3,
   Bookmark,
   Link as LinkIcon,
-  Headphones
+  Headphones,
+  Star,
+  Crown
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -57,24 +59,16 @@ import {
   ScriptTone,
   AdScriptItem 
 } from '../data/adScriptsData';
+import {
+  SANCTUARY_STUDIO_REGISTRY,
+  SANCTUARY_CATEGORIES_ORDER,
+  SanctuaryIconKey,
+  ensurePremiumCaptionNotice,
+} from '../data/sanctuaryFeatures';
+import { CURRENT_APP_VERSION } from '../config/version';
 import { generateAdScript } from '../services/geminiService';
 
-export type AdTopicId = 
-  | 'landing-page'
-  | 'dashboard'
-  | 'library'
-  | 'seek-word'
-  | 'then-vs-now'
-  | 'study-groups'
-  | 'saved-chats'
-  | 'reports-menu'
-  | 'lexicon-glossary'
-  | 'sanctuary-settings'
-  | 'settings-profile'
-  | 'settings-voices'
-  | 'settings-sources'
-  | 'settings-canonical-link'
-  | 'master-all-features';
+export type AdTopicId = string;
 
 export type AspectRatio = '1:1' | '16:9' | '9:16';
 export type AdTheme = 'modern' | 'parchment' | 'midnight';
@@ -83,6 +77,8 @@ interface AdTopicConfig {
   id: AdTopicId;
   name: string;
   category: 'Sanctuary Portal' | 'Exegetical Tools' | 'Community & Dialogue' | 'Scholarship & Analytics' | 'Sanctuary Settings' | 'Sanctuary Master Showcase';
+  iconKey?: SanctuaryIconKey;
+  requiresPremium?: boolean;
   isSubTopic?: boolean;
   parentName?: string;
   headline: string;
@@ -101,7 +97,7 @@ interface AdTopicConfig {
   };
 }
 
-export const AD_TOPICS: AdTopicConfig[] = [
+const BESPOKE_AD_TOPICS: AdTopicConfig[] = [
   {
     id: 'landing-page',
     name: 'Landing Page',
@@ -280,6 +276,45 @@ With "Then vs Now" on XeJesUs, you can explore historical sites like Golgotha, a
     }
   },
   {
+    id: 'cue-cards',
+    name: 'Cue Cards',
+    category: 'Exegetical Tools',
+    requiresPremium: true,
+    headline: 'Search Any Biblical Subject & Build Digital Scripture Cue Cards',
+    subheadline: 'Old & New Testament Verse Discovery + Interactive Memorization Decks (Premium Profile)',
+    guestModeDataSource: 'Premium Profile feature: Subject query ("Where Jesus says He is God or I Am He"), Old & New Testament verse list, and interactive flip Cue Card deck.',
+    badge: 'PREMIUM • SCRIPTURE MEMORY',
+    actionCallout: 'Requires a XeJesUs Premium Profile — hide God\'s Word in your heart with digital Cue Cards.',
+    howToSteps: [
+      { step: 1, title: 'Search a Subject', desc: 'Type any biblical topic across Old & New Testaments (e.g., where Jesus declares "I AM").' },
+      { step: 2, title: 'Review Verses', desc: 'Inspect curated Old & New Testament scripture matches and select the verses you want.' },
+      { step: 3, title: 'Create Cue Cards', desc: 'Click "Create Digital Cue Cards" to study, flip, listen aloud, and track mastery.' }
+    ],
+    caption: `🃏 Hide God's Word in your heart with XeJesUs "Cue Cards"!
+
+Want to find every Old and New Testament verse on a vital biblical subject—like where Jesus says "I Am He" or affirms His divinity? Search any topic in Cue Cards to receive a curated list of matching scriptures, then generate an interactive digital Cue Card deck with one tap!
+
+✨ Search across Both Testaments (Old & New)
+✨ Interactive flip cards, shuffle mode & audio reading
+✨ Save decks and track your scripture mastery progress
+
+⭐ Premium Profile Required: "Cue Cards" can only be accessed using a XeJesUs Premium Profile. Upgrade your Pilgrim profile inside XeJesUs to unlock full access!
+
+👉 Explore at https://xejesus.app
+#XeJesUs #XeJesUsPremium #CueCards #ScriptureMemory #BibleStudy #OldAndNewTestament #HideTheWord`,
+    previewData: {
+      title: 'Digital Scripture Cue Cards',
+      verseOrTopic: 'Subject: "Where Jesus says He is God / I Am He" (OT & NT)',
+      details: [
+        'Exodus 3:14 (OT) & John 8:58 (NT): "Before Abraham was, I AM"',
+        'One-Click Digital Flip Cue Card Deck Generation',
+        'Interactive Recall Mode & Mastery Tracking (Premium Profile)'
+      ],
+      tag: 'Scripture Memory Deck',
+      keyMetric: 'Old & New Testament Decks'
+    }
+  },
+  {
     id: 'study-groups',
     name: 'My Study Groups',
     category: 'Community & Dialogue',
@@ -322,27 +357,27 @@ Create your communion in seconds inside XeJesUs!
     badge: 'AI THEOLOGIAN CHAT',
     actionCallout: 'Resume meaningful theological dialogues whenever you need guidance.',
     howToSteps: [
-      { step: 1, title: 'Chat with Scholar AI', desc: 'Open the Chatbot button at the bottom right corner of any page.' },
-      { step: 2, title: 'Ask Nuanced Questions', desc: 'Ask about biblical ethics, original translations, or difficult chapters.' },
-      { step: 3, title: 'Revisit in Saved Chats', desc: 'Access your conversation history anytime from the "Saved Chat Sessions" menu.' }
+      { step: 1, title: 'Open Saved Session', desc: 'Browse archived dialogues in Saved Chat Sessions or rename any session title inline.' },
+      { step: 2, title: 'Extend the Chat', desc: 'Click "Extend Chat" to ask follow-up questions and save updates directly onto that session.' },
+      { step: 3, title: 'Listen or Export', desc: 'Play sessions aloud with Scholar Voices or export a Literary Work PDF (Premium).' }
     ],
     caption: `💬 Have you ever wished you had a scholarly theologian in your pocket 24/7?
 
-XeJesUs features an AI Theologian dialogue engine that answers your deepest biblical questions with reverence, historical context, and scripture grounding.
+XeJesUs features a Sanctuary Scholar dialogue engine that answers your deepest biblical questions with reverence, historical context, and scripture grounding.
 
-Best of all: every session is automatically archived in "Saved Chat Sessions" so you can pick up right where you left off.
+Archive every conversation in "Saved Chat Sessions"—rename any session title, extend past chats with new follow-up questions saved straight back to that session, and listen aloud with Scholar Voices!
 
 #ChristianChat #TheologyAI #BibleStudyHelp #BiblicalGuidance #XeJesUsApp`,
     previewData: {
       title: 'Saved Chat Sessions Archive',
       verseOrTopic: 'Topic: "Beatitudes: Blessed (Makarios) vs Modern Happiness"',
       details: [
-        'Original Koine Greek analysis of Matthew 5',
-        'Searchable Dialogue Thread History',
-        'Pastoral & Academic Synthesis'
+        'Extend Any Saved Session & Save Directly Back',
+        'Inline Session Title Renaming & Searchable History',
+        'Scholar Voice Playback & Literary Work PDF Export'
       ],
       tag: 'Exegetical Dialogue',
-      keyMetric: 'Unlimited Conversation Logs'
+      keyMetric: 'Extendable & Renamable Logs'
     }
   },
   {
@@ -613,42 +648,116 @@ Every verse in your exegesis scrolls automatically links to your preferred tool 
   }
 ];
 
+/**
+ * Dynamically synchronizes AD_TOPICS with SANCTUARY_STUDIO_REGISTRY (linked directly to App.tsx navigation).
+ * - Automatically surfaces newly added features in the current code version (e.g., Cue Cards).
+ * - Automatically derives `requiresPremium` from the live app navigation gates.
+ * - Automatically guarantees every Premium-only feature states its Premium Profile requirement
+ *   inside "Publication Caption & Hashtags".
+ */
+export const AD_TOPICS: AdTopicConfig[] = SANCTUARY_STUDIO_REGISTRY.map((reg) => {
+  const bespoke = BESPOKE_AD_TOPICS.find((t) => t.id === reg.id);
+  const requiresPremium = reg.requiresPremium;
+
+  if (bespoke) {
+    return {
+      ...bespoke,
+      name: reg.name,
+      category: reg.category,
+      iconKey: reg.iconKey,
+      requiresPremium,
+      isSubTopic: reg.isSubTopic,
+      parentName: reg.parentName,
+      caption: ensurePremiumCaptionNotice(bespoke.caption, reg.name, requiresPremium),
+      actionCallout:
+        requiresPremium && !/premium/i.test(bespoke.actionCallout)
+          ? `Requires a XeJesUs Premium Profile — ${bespoke.actionCallout}`
+          : bespoke.actionCallout,
+    };
+  }
+
+  // Dynamic auto-generated ad template for any future feature added to SANCTUARY_NAV_FEATURES
+  const autoCaption = ensurePremiumCaptionNotice(
+    `✨ Discover "${reg.name}" inside XeJesUs — The Living Exegesis Sanctuary!\n\n${reg.summary}\n\n${reg.defaultTalkingPoints.map((p) => `✨ ${p}`).join('\n')}\n\n👉 Explore at https://xejesus.app\n#XeJesUs #BibleStudy #BiblicalExegesis #ChristianTech`,
+    reg.name,
+    requiresPremium
+  );
+
+  return {
+    id: reg.id,
+    name: reg.name,
+    category: reg.category,
+    iconKey: reg.iconKey,
+    requiresPremium,
+    isSubTopic: reg.isSubTopic,
+    parentName: reg.parentName,
+    headline: reg.summary,
+    subheadline: requiresPremium
+      ? `Live Sanctuary Feature (v${CURRENT_APP_VERSION}) • Requires XeJesUs Premium Profile`
+      : `Live Sanctuary Feature (v${CURRENT_APP_VERSION})`,
+    guestModeDataSource: requiresPremium
+      ? `Premium Profile feature synced dynamically from live XeJesUs v${CURRENT_APP_VERSION} navigation.`
+      : `Live Sanctuary feature synced dynamically from XeJesUs v${CURRENT_APP_VERSION} navigation.`,
+    badge: requiresPremium ? 'PREMIUM FEATURE' : 'SANCTUARY FEATURE',
+    actionCallout: requiresPremium
+      ? `Requires a XeJesUs Premium Profile to access ${reg.name}.`
+      : `Explore ${reg.name} inside the XeJesUs Sanctuary.`,
+    howToSteps: [
+      { step: 1, title: `Open ${reg.name}`, desc: `Select "${reg.name}" from the XeJesUs Sanctuary navigation menu.` },
+      { step: 2, title: 'Explore Insights', desc: reg.defaultTalkingPoints[0] || reg.summary },
+      { step: 3, title: 'Apply & Save', desc: reg.defaultTalkingPoints[1] || 'Save your discoveries to your personal Sanctuary archive.' },
+    ],
+    caption: autoCaption,
+    previewData: {
+      title: reg.name,
+      verseOrTopic: reg.summary,
+      details: reg.defaultTalkingPoints.slice(0, 3),
+      tag: reg.category,
+      keyMetric: requiresPremium ? 'Premium Profile' : `Live in v${CURRENT_APP_VERSION}`,
+    },
+  };
+});
+
+const PREMIUM_TOPIC_NAMES = AD_TOPICS.filter((t) => t.requiresPremium).map((t) => t.name);
+
 export const MASTER_AD_TOPIC: AdTopicConfig = {
   id: 'master-all-features',
   name: 'Master Sanctuary Commercial',
   category: 'Sanctuary Master Showcase',
   headline: 'XeJesUs: The Living Exegesis Sanctuary',
-  subheadline: '14 Core Features • 6 Scholarly Pillars • Asher Wilson Ethiopian Canon • AI Voices',
-  guestModeDataSource: 'Complete Sanctuary guest walkthrough across all 14 portals, settings, scrolls, and lexicons.',
+  subheadline: `${AD_TOPICS.length} Live Features (v${CURRENT_APP_VERSION}) • 6 Scholarly Pillars • Cue Cards • AI Voices`,
+  guestModeDataSource: `Complete Sanctuary showcase synchronized across all ${AD_TOPICS.length} live modules, settings, scrolls, Cue Cards, and lexicons.`,
   badge: 'COMPLETE SANCTUARY',
-  actionCallout: 'Experience the full Living Exegesis Sanctuary in Guest Mode or Cloud Authentication.',
+  actionCallout: 'Experience the Living Exegesis Sanctuary in Guest Mode or unlock all Premium Profile tools.',
   howToSteps: [
-    { step: 1, title: 'Enter Sanctuary', desc: 'Sign in or Test Drive as Guest to access the 14 core modules.' },
-    { step: 2, title: 'Seek Any Scripture', desc: 'Explore Koine Greek roots, Ethiopian 81 books, and Patristic insights.' },
-    { step: 3, title: 'Listen & Cross-Check', desc: 'Hear scrolls in C.S. Lewis or Spurgeon voices and link to Bible portals.' }
+    { step: 1, title: 'Enter Sanctuary', desc: `Sign in or Test Drive as Guest to explore all ${AD_TOPICS.length} live modules.` },
+    { step: 2, title: 'Seek & Memorize', desc: 'Explore Koine Greek roots, Ethiopian 81 books, and Premium Digital Cue Cards.' },
+    { step: 3, title: 'Extend & Listen', desc: 'Extend saved Scholar chats, hear C.S. Lewis voices, and cross-reference scripture.' }
   ],
-  caption: `🌟 XeJesUs: The Complete Living Exegesis Sanctuary!
+  caption: `🌟 XeJesUs: The Complete Living Exegesis Sanctuary (v${CURRENT_APP_VERSION})!
 
 Discover Jesus' authentic 1st Century voice through original Greek, Hebrew, and Ge'ez roots, synthesized across 6 foundational pillars including Asher Wilson's 81-book Ethiopian Bible canon.
 
-✨ Zero-Friction Guest Mode Access
-✨ Pre-loaded with Lazarus (John 11:35) & 153 Fish (John 21:11)
-✨ Then vs Now Antiquity-to-Modernity Cross-Referencing
-✨ Historical Scholar Voice Narration (C.S. Lewis & Charles Spurgeon)
-✨ Communal Study Groups & Shared Dialogues
-✨ Full Lexicon Glossary & Strong's Concordance
+✨ Zero-Friction Guest Mode Access & Pre-loaded Exegesis Scrolls
+✨ Digital Scripture Cue Cards (Old & New Testament Memorization — Premium Profile)
+✨ Then vs Now Chronological Parallels & Exegetical Reports (Premium Profile)
+✨ Interactive Lexicon Glossary with Highlight-to-Lookup (Premium Profile)
+✨ Extendable & Renamable Saved Chat Sessions + Scholar Voice Narration
+✨ Communal Study Groups & Direct Bible Canonical Links
 
-👉 Test Drive now at https://xejesus.app
-#XeJesUs #BibleStudy #Exegesis #Hermeneutics #GospelOfJohn #ChurchHistory #ChristianTech`,
+⭐ Note: ${PREMIUM_TOPIC_NAMES.join(', ')} require a XeJesUs Premium Profile.
+
+👉 Explore at https://xejesus.app (Best experienced on desktop or tablet)
+#XeJesUs #XeJesUsPremium #BibleStudy #Exegesis #CueCards #Hermeneutics #ChristianTech`,
   previewData: {
     title: 'Master Exegesis Sanctuary',
-    verseOrTopic: '14 Features • 6 Pillars • Guest & Cloud Access',
+    verseOrTopic: `${AD_TOPICS.length} Live Features (v${CURRENT_APP_VERSION}) • 6 Pillars • Guest & Premium`,
     details: [
       'Source II: Asher Wilson 81-Book Ethiopian Canon',
-      'Original Koine Greek, Hebrew & Ge\'ez Etymologies',
-      'Then vs Now Antiquity & Contemporary Analysis'
+      'Digital Cue Cards, Then vs Now & Lexicon (Premium Profile)',
+      'Extendable Saved Chats & Historical Scholar Voices'
     ],
-    tag: 'All 14 Features',
+    tag: `All ${AD_TOPICS.length} Features`,
     keyMetric: 'Complete Platform'
   }
 };
@@ -996,6 +1105,81 @@ function AdSectionPageMockup({ topic, themeStyle }: { topic: AdTopicConfig; them
             <span>Listen to Comparative Audio</span>
           </div>
           <span className="text-accent">2,000 Years Bridged</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (id === 'cue-cards') {
+    return (
+      <div className={`p-4 rounded-2xl ${themeStyle.innerCard} border space-y-3`}>
+        {/* Top Status Header */}
+        <div className="flex items-center justify-between pb-2 border-b border-current/10 gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+            <span className="text-[10px] font-sans font-black uppercase tracking-wider">
+              Cue Cards • Old & New Testament Memory Studio
+            </span>
+          </div>
+          <span className="text-[10px] font-sans font-black px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-500 flex items-center gap-1">
+            <Star className="w-2.5 h-2.5 fill-current" />
+            Premium Profile
+          </span>
+        </div>
+
+        {/* Subject Search Bar */}
+        <div className="p-2.5 rounded-xl bg-current/5 border border-current/10 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <Search className="w-3.5 h-3.5 text-accent shrink-0" />
+            <span className="font-serif italic truncate">
+              "Where Jesus says He is God or says I Am He"
+            </span>
+          </div>
+          <span className="px-2 py-0.5 rounded-md bg-accent/15 text-accent text-[9px] font-black uppercase shrink-0">
+            OT & NT
+          </span>
+        </div>
+
+        {/* Split: Curated Verses + Interactive Digital Flip Card */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {/* Curated Verse List */}
+          <div className="p-2.5 rounded-xl bg-current/5 border border-current/10 space-y-1.5">
+            <span className="text-[9px] font-sans font-black uppercase tracking-wider opacity-70">
+              Matched Scriptures (Selected)
+            </span>
+            <div className="flex items-center justify-between text-[10px] font-sans bg-current/5 px-2 py-1 rounded-lg">
+              <span className="font-bold">✓ Exodus 3:14</span>
+              <span className="text-[8px] font-black uppercase text-amber-500">OT</span>
+            </div>
+            <div className="flex items-center justify-between text-[10px] font-sans bg-accent/15 px-2 py-1 rounded-lg border border-accent/30">
+              <span className="font-bold text-accent">✓ John 8:58</span>
+              <span className="text-[8px] font-black uppercase text-accent">NT</span>
+            </div>
+            <div className="flex items-center justify-between text-[10px] font-sans bg-current/5 px-2 py-1 rounded-lg">
+              <span className="font-bold">✓ John 10:30</span>
+              <span className="text-[8px] font-black uppercase text-emerald-500">NT</span>
+            </div>
+          </div>
+
+          {/* Interactive Digital Flip Cue Card */}
+          <div className="p-3 rounded-xl bg-accent/10 border border-accent/30 flex flex-col justify-between space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] font-sans font-black uppercase tracking-wider text-accent">
+                Digital Cue Card • 2 / 8
+              </span>
+              <span className="text-[9px] font-bold text-emerald-500">✓ Mastered</span>
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs font-serif font-bold">John 8:58 (New Testament)</p>
+              <p className="text-[10px] font-serif italic opacity-85 leading-snug">
+                "Truly, truly, I say to you, before Abraham was, I AM."
+              </p>
+            </div>
+            <div className="flex items-center justify-between text-[9px] font-sans font-bold text-accent pt-1 border-t border-accent/20">
+              <span>↻ Tap to Flip</span>
+              <span>Create Digital Cue Cards</span>
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -1448,7 +1632,7 @@ function AdSectionPageMockup({ topic, themeStyle }: { topic: AdTopicConfig; them
             </span>
           </div>
           <span className="text-[10px] font-sans font-bold px-2 py-0.5 rounded-md bg-accent/15 text-accent">
-            All 14 Features
+            All {AD_TOPICS.length} Features
           </span>
         </div>
 
@@ -1463,20 +1647,20 @@ function AdSectionPageMockup({ topic, themeStyle }: { topic: AdTopicConfig; them
             <p className="text-[9px] opacity-75">Lazarus (John 11:35) & 153 Fish (John 21:11)</p>
           </div>
           <div className="p-2 rounded-xl bg-current/5 border border-current/10 space-y-0.5">
-            <span className="text-[10px] font-sans font-bold text-accent block">3. Then vs Now</span>
-            <p className="text-[9px] opacity-75">33 A.D. Herodian Antiquity to 21st Century</p>
+            <span className="text-[10px] font-sans font-bold text-accent block">3. Cue Cards ★</span>
+            <p className="text-[9px] opacity-75">OT & NT Subject Search + Digital Memory Decks (Premium)</p>
           </div>
           <div className="p-2 rounded-xl bg-current/5 border border-current/10 space-y-0.5">
-            <span className="text-[10px] font-sans font-bold text-accent block">4. AI Scholar Audio</span>
-            <p className="text-[9px] opacity-75">C.S. Lewis, Charles Spurgeon & Priscilla Shirer</p>
+            <span className="text-[10px] font-sans font-bold text-accent block">4. Then vs Now ★</span>
+            <p className="text-[9px] opacity-75">33 A.D. Herodian Antiquity to 21st Century (Premium)</p>
           </div>
           <div className="p-2 rounded-xl bg-current/5 border border-current/10 space-y-0.5">
-            <span className="text-[10px] font-sans font-bold text-accent block">5. Study Groups</span>
-            <p className="text-[9px] opacity-75">Bethany Study Circle & Shared Dialogues</p>
+            <span className="text-[10px] font-sans font-bold text-accent block">5. Saved Chats & Groups</span>
+            <p className="text-[9px] opacity-75">Extend & Rename Sessions + Scholar Audio</p>
           </div>
           <div className="p-2 rounded-xl bg-current/5 border border-current/10 space-y-0.5">
-            <span className="text-[10px] font-sans font-bold text-accent block">6. Lexicon & Concordance</span>
-            <p className="text-[9px] opacity-75">Strong's H2617 (Hesed) & G26 (Agape) Roots</p>
+            <span className="text-[10px] font-sans font-bold text-accent block">6. Lexicon & Reports ★</span>
+            <p className="text-[9px] opacity-75">Strong's Roots & Exegetical Audits (Premium)</p>
           </div>
         </div>
 
@@ -1495,52 +1679,84 @@ function AdSectionPageMockup({ topic, themeStyle }: { topic: AdTopicConfig; them
   }
 
   // Sanctuary Settings Hub Card
+  if (id === 'sanctuary-settings') {
+    return (
+      <div className={`p-4 rounded-2xl ${themeStyle.innerCard} border space-y-3`}>
+        <div className="flex items-center justify-between pb-2 border-b border-current/10">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+            <span className="text-[10px] font-sans font-black uppercase tracking-wider">
+              Sanctuary Settings Hub • 4 Control Centers
+            </span>
+          </div>
+          <span className="text-[10px] font-sans font-bold px-2 py-0.5 rounded-md bg-accent/15 text-accent">
+            Preferences
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          <div className="p-2 rounded-xl bg-current/5 border border-current/10 flex items-center gap-2">
+            <User className="w-4 h-4 text-accent shrink-0" />
+            <div>
+              <p className="font-sans font-bold text-[11px]">Pilgrim's Profile</p>
+              <p className="text-[9px] opacity-75">Atmosphere themes (Modern, Midnight, Parchment)</p>
+            </div>
+          </div>
+
+          <div className="p-2 rounded-xl bg-current/5 border border-current/10 flex items-center gap-2">
+            <Mic className="w-4 h-4 text-purple-400 shrink-0" />
+            <div>
+              <p className="font-sans font-bold text-[11px]">Scholars Voices</p>
+              <p className="text-[9px] opacity-75">C.S. Lewis, Spurgeon & custom preacher personas</p>
+            </div>
+          </div>
+
+          <div className="p-2 rounded-xl bg-current/5 border border-current/10 flex items-center gap-2">
+            <Library className="w-4 h-4 text-amber-500 shrink-0" />
+            <div>
+              <p className="font-sans font-bold text-[11px]">Primary Foundational Sources</p>
+              <p className="text-[9px] opacity-75">Canonical Bible, Ethiopian 81 Books & Patristics</p>
+            </div>
+          </div>
+
+          <div className="p-2 rounded-xl bg-current/5 border border-current/10 flex items-center gap-2">
+            <Globe className="w-4 h-4 text-blue-400 shrink-0" />
+            <div>
+              <p className="font-sans font-bold text-[11px]">Bible Canonical Link</p>
+              <p className="text-[9px] opacity-75">Direct external link to BibleGateway & Blue Letter Bible</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Dynamic Preview Fallback for any newly added live Sanctuary feature
   return (
     <div className={`p-4 rounded-2xl ${themeStyle.innerCard} border space-y-3`}>
-      <div className="flex items-center justify-between pb-2 border-b border-current/10">
+      <div className="flex items-center justify-between pb-2 border-b border-current/10 gap-2">
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
           <span className="text-[10px] font-sans font-black uppercase tracking-wider">
-            Sanctuary Settings Hub • 4 Control Centers
+            {topic.previewData.title} • {topic.previewData.tag}
           </span>
         </div>
         <span className="text-[10px] font-sans font-bold px-2 py-0.5 rounded-md bg-accent/15 text-accent">
-          Preferences
+          {topic.previewData.keyMetric}
         </span>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-        <div className="p-2 rounded-xl bg-current/5 border border-current/10 flex items-center gap-2">
-          <User className="w-4 h-4 text-accent shrink-0" />
-          <div>
-            <p className="font-sans font-bold text-[11px]">Pilgrim's Profile</p>
-            <p className="text-[9px] opacity-75">Atmosphere themes (Modern, Midnight, Parchment)</p>
-          </div>
-        </div>
+      {topic.previewData.verseOrTopic && (
+        <p className="text-xs font-serif font-bold">{topic.previewData.verseOrTopic}</p>
+      )}
 
-        <div className="p-2 rounded-xl bg-current/5 border border-current/10 flex items-center gap-2">
-          <Mic className="w-4 h-4 text-purple-400 shrink-0" />
-          <div>
-            <p className="font-sans font-bold text-[11px]">Scholars Voices</p>
-            <p className="text-[9px] opacity-75">C.S. Lewis, Spurgeon & custom preacher personas</p>
+      <div className="space-y-1.5">
+        {topic.previewData.details.map((detail, idx) => (
+          <div key={idx} className="p-2 rounded-xl bg-current/5 border border-current/10 flex items-center gap-2 text-xs">
+            <CheckCircle2 className="w-3.5 h-3.5 text-accent shrink-0" />
+            <span className="text-[11px] font-sans font-medium">{detail}</span>
           </div>
-        </div>
-
-        <div className="p-2 rounded-xl bg-current/5 border border-current/10 flex items-center gap-2">
-          <Library className="w-4 h-4 text-amber-500 shrink-0" />
-          <div>
-            <p className="font-sans font-bold text-[11px]">Primary Foundational Sources</p>
-            <p className="text-[9px] opacity-75">Canonical Bible, Ethiopian 81 Books & Patristics</p>
-          </div>
-        </div>
-
-        <div className="p-2 rounded-xl bg-current/5 border border-current/10 flex items-center gap-2">
-          <Globe className="w-4 h-4 text-blue-400 shrink-0" />
-          <div>
-            <p className="font-sans font-bold text-[11px]">Bible Canonical Link</p>
-            <p className="text-[9px] opacity-75">Direct external link to BibleGateway & Blue Letter Bible</p>
-          </div>
-        </div>
+        ))}
       </div>
     </div>
   );
@@ -1652,17 +1868,7 @@ export default function AdminAdStudio() {
   const handleSelectMasterTopic = () => {
     setSelectedTopicId('master-all-features');
     setScriptFormat('master-commercial');
-    setEditableCaption(`🌟 XeJesUs: The Living Exegesis Sanctuary — Complete Walkthrough!
-
-Discover Jesus' authentic 1st Century voice through original Greek, Hebrew, and Ge'ez roots, synthesized across 6 foundational pillars including Asher Wilson's 81-book Ethiopian Bible canon.
-
-✨ Zero-Friction Guest Mode Access
-✨ Pre-loaded with Lazarus (John 11:35) & 153 Fish (John 21:11)
-✨ Then vs Now Antiquity-to-Modernity Cross-Referencing
-✨ Historical Scholar Voice Narration
-
-👉 Test Drive now at https://xejesus.app
-#XeJesUs #BibleStudy #Exegesis #Hermeneutics #GospelOfJohn #ChurchHistory #ChristianTech`);
+    setEditableCaption(MASTER_AD_TOPIC.caption);
   };
 
   const handleCopyCaption = async () => {
@@ -1769,6 +1975,8 @@ Discover Jesus' authentic 1st Century voice through original Greek, Hebrew, and 
     if (formatExt === 'md') {
       content = `# XeJesUs Advertising & Narration Script
 **Sanctuary Feature:** ${topicTitle}  
+**Access Tier:** ${selectedTopic.requiresPremium ? 'XeJesUs Premium Profile Required' : 'Standard / Guest Preview Available'}  
+**App Code Version:** v${CURRENT_APP_VERSION}  
 **Format:** ${scriptFormat}  
 **Estimated Run-Time:** ${defaultScriptItem.durationEstimate}  
 **Word Count:** ~${wordCount} words  
@@ -1797,6 +2005,8 @@ ${currentScriptText}
       content = `======================================================================
 XEJESUS ADVERTISING & NARRATION SCRIPT
 Sanctuary Feature: ${topicTitle}
+Access Tier: ${selectedTopic.requiresPremium ? 'XeJesUs Premium Profile Required' : 'Standard / Guest Preview Available'}
+App Code Version: v${CURRENT_APP_VERSION}
 Format: ${scriptFormat}
 Estimated Run-Time: ${defaultScriptItem.durationEstimate}
 Word Count: ~${wordCount} words
@@ -1833,16 +2043,18 @@ Created with the XeJesUs Admin Marketing & Exegesis Studio
     setAiStatusMessage(null);
     try {
       const topicName = isMasterTopic 
-        ? 'Complete XeJesUs Sanctuary (All 14 Features)' 
+        ? `Complete XeJesUs Sanctuary (All ${AD_TOPICS.length} Features)` 
         : selectedTopic.name;
 
       const result = await generateAdScript({
         topicName,
+        topicCategory: selectedTopic.category,
         format: scriptFormat,
         targetAudience: aiAudience,
         tone: aiTone,
         customInstructions: aiCustomNotes,
-        keyFeatures: defaultScriptItem.keyFeaturesSummary
+        keyFeatures: defaultScriptItem.keyFeaturesSummary,
+        requiresPremium: Boolean(selectedTopic.requiresPremium)
       });
 
       if (result && result.fullScript) {
@@ -1984,7 +2196,7 @@ Created with the XeJesUs Admin Marketing & Exegesis Studio
                 ADMIN MARKETING & HOW-TO STUDIO
               </span>
               <span className="px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[10px] font-black uppercase tracking-wider">
-                14 AD TEMPLATES
+                {AD_TOPICS.length} LIVE FEATURES • v{CURRENT_APP_VERSION}
               </span>
               <span className="px-3 py-1 rounded-full bg-purple-500/20 text-purple-600 dark:text-purple-400 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
                 <Scroll className="w-3 h-3" />
@@ -1995,7 +2207,7 @@ Created with the XeJesUs Admin Marketing & Exegesis Studio
               Advertisement Graphics & Written Script Studio
             </h2>
             <p className="text-sm text-text-primary font-medium max-w-3xl leading-relaxed">
-              Generate publication-grade promotional images, step-by-step How-To guides, and complete written advertising & narration scripts (with timestamps, stage directions, audio voiceover preview, and teleprompter) explaining XeJesUs key features.
+              Dynamically synced with live XeJesUs v{CURRENT_APP_VERSION} features. Generate publication-grade promotional images, step-by-step How-To guides, captions, and written production scripts—automatically noting Premium Profile requirements wherever applicable.
             </p>
           </div>
 
@@ -2055,7 +2267,7 @@ Created with the XeJesUs Admin Marketing & Exegesis Studio
               className="px-5 py-3 rounded-2xl bg-ui-sidebar border border-ui-border text-text-primary font-sans font-bold text-xs uppercase tracking-widest hover:bg-accent hover:text-bg-primary transition-all flex items-center gap-2"
             >
               <Layers className="w-4 h-4 text-accent" />
-              <span>{batchProgress?.isRunning ? `(${batchProgress.current}/${batchProgress.total})...` : 'All 14 Ads'}</span>
+              <span>{batchProgress?.isRunning ? `(${batchProgress.current}/${batchProgress.total})...` : `All ${AD_TOPICS.length} Ads`}</span>
             </button>
           </div>
         </div>
@@ -2064,7 +2276,7 @@ Created with the XeJesUs Admin Marketing & Exegesis Studio
       {/* Main Grid: Topic Selector on Left, Interactive Ad Preview & Script on Right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         
-        {/* Left Column: Master Commercial + 14 Topic Buttons (4 Cols) */}
+        {/* Left Column: Master Commercial + Dynamic Live Sanctuary Feature Buttons (4 Cols) */}
         <div className="lg:col-span-4 space-y-4">
           <div className="bg-ui-card rounded-[2rem] border border-ui-border p-6 shadow-sm">
             <div className="flex items-center justify-between mb-4">
@@ -2072,7 +2284,7 @@ Created with the XeJesUs Admin Marketing & Exegesis Studio
                 <Sparkles className="w-4 h-4" />
                 Select Sanctuary Feature
               </h3>
-              <span className="text-[10px] text-text-primary font-bold">14 Topics + Master</span>
+              <span className="text-[10px] text-text-primary font-bold">{AD_TOPICS.length} Live + Master</span>
             </div>
 
             {/* Master Commercial Highlight Button */}
@@ -2097,192 +2309,107 @@ Created with the XeJesUs Admin Marketing & Exegesis Studio
                   <ChevronRight className={`w-3.5 h-3.5 transition-transform ${isMasterTopic ? 'translate-x-1 text-accent' : 'opacity-40'}`} />
                 </div>
                 <p className="text-[11px] text-text-primary/75 mt-0.5 line-clamp-1">
-                  Complete walkthrough covering all 14 sanctuary features
+                  Complete walkthrough covering all {AD_TOPICS.length} live sanctuary features
                 </p>
               </button>
             </div>
 
-            {/* Topics Grouped by Category */}
+            {/* Dynamic Topics Grouped by Live Sanctuary Categories */}
             <div className="space-y-6 max-h-[760px] overflow-y-auto pr-1">
-              
-              {/* Category 1: Sanctuary Portal */}
-              <div>
-                <p className="text-[10px] font-sans font-black uppercase tracking-wider text-text-primary/70 mb-2 px-2">
-                  Portal & Headquarters
-                </p>
-                <div className="space-y-1.5">
-                  {AD_TOPICS.filter(t => t.category === 'Sanctuary Portal').map(t => {
-                    const active = t.id === selectedTopicId;
-                    return (
-                      <button
-                        key={t.id}
-                        onClick={() => handleSelectTopic(t)}
-                        className={`w-full text-left px-4 py-3 rounded-xl transition-all flex items-center justify-between group ${
-                          active 
-                            ? 'bg-accent text-bg-primary font-bold shadow-md shadow-accent/20 translate-x-1' 
-                            : 'bg-ui-sidebar/50 hover:bg-ui-sidebar border border-ui-border text-text-primary'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          {t.id === 'landing-page' && <HomeIcon className="w-4 h-4 shrink-0" />}
-                          {t.id === 'dashboard' && <Monitor className="w-4 h-4 shrink-0" />}
-                          {t.id === 'library' && <BookOpen className="w-4 h-4 shrink-0" />}
-                          <span className="text-xs font-sans tracking-tight">{t.name}</span>
-                        </div>
-                        <ChevronRight className={`w-3.5 h-3.5 transition-transform ${active ? 'translate-x-1' : 'opacity-40 group-hover:opacity-100'}`} />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              {SANCTUARY_CATEGORIES_ORDER.map(({ category, displayLabel }) => {
+                const primaryTopics = AD_TOPICS.filter((t) => t.category === category && !t.isSubTopic);
+                const subTopics = AD_TOPICS.filter((t) => t.category === category && t.isSubTopic);
+                if (primaryTopics.length === 0 && subTopics.length === 0) return null;
 
-              {/* Category 2: Exegetical Tools */}
-              <div>
-                <p className="text-[10px] font-sans font-black uppercase tracking-wider text-text-primary/70 mb-2 px-2">
-                  Exegetical Query Tools
-                </p>
-                <div className="space-y-1.5">
-                  {AD_TOPICS.filter(t => t.category === 'Exegetical Tools').map(t => {
-                    const active = t.id === selectedTopicId;
-                    return (
-                      <button
-                        key={t.id}
-                        onClick={() => handleSelectTopic(t)}
-                        className={`w-full text-left px-4 py-3 rounded-xl transition-all flex items-center justify-between group ${
-                          active 
-                            ? 'bg-accent text-bg-primary font-bold shadow-md shadow-accent/20 translate-x-1' 
-                            : 'bg-ui-sidebar/50 hover:bg-ui-sidebar border border-ui-border text-text-primary'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          {t.id === 'seek-word' && <Search className="w-4 h-4 shrink-0" />}
-                          {t.id === 'then-vs-now' && <Compass className="w-4 h-4 shrink-0" />}
-                          <span className="text-xs font-sans tracking-tight">{t.name}</span>
-                        </div>
-                        <ChevronRight className={`w-3.5 h-3.5 transition-transform ${active ? 'translate-x-1' : 'opacity-40 group-hover:opacity-100'}`} />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                const renderTopicIcon = (topic: AdTopicConfig, sizeClass = 'w-4 h-4 shrink-0') => {
+                  switch (topic.iconKey) {
+                    case 'home': return <HomeIcon className={sizeClass} />;
+                    case 'monitor': return <Monitor className={sizeClass} />;
+                    case 'book-open': return <BookOpen className={sizeClass} />;
+                    case 'search': return <Search className={sizeClass} />;
+                    case 'compass': return <Compass className={sizeClass} />;
+                    case 'layers': return <Layers className={sizeClass} />;
+                    case 'users': return <Users className={sizeClass} />;
+                    case 'history': return <History className={sizeClass} />;
+                    case 'file-text': return <FileText className={sizeClass} />;
+                    case 'graduation-cap': return <GraduationCap className={sizeClass} />;
+                    case 'settings': return <SettingsIcon className={sizeClass} />;
+                    case 'user': return <User className={`${sizeClass} text-accent`} />;
+                    case 'mic': return <Mic className={`${sizeClass} text-purple-400`} />;
+                    case 'library': return <Library className={`${sizeClass} text-amber-500`} />;
+                    case 'globe': return <Globe className={`${sizeClass} text-blue-400`} />;
+                    default: return <Sparkles className={sizeClass} />;
+                  }
+                };
 
-              {/* Category 3: Community & Dialogue */}
-              <div>
-                <p className="text-[10px] font-sans font-black uppercase tracking-wider text-text-primary/70 mb-2 px-2">
-                  Community & Dialogue
-                </p>
-                <div className="space-y-1.5">
-                  {AD_TOPICS.filter(t => t.category === 'Community & Dialogue').map(t => {
-                    const active = t.id === selectedTopicId;
-                    return (
-                      <button
-                        key={t.id}
-                        onClick={() => handleSelectTopic(t)}
-                        className={`w-full text-left px-4 py-3 rounded-xl transition-all flex items-center justify-between group ${
-                          active 
-                            ? 'bg-accent text-bg-primary font-bold shadow-md shadow-accent/20 translate-x-1' 
-                            : 'bg-ui-sidebar/50 hover:bg-ui-sidebar border border-ui-border text-text-primary'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          {t.id === 'study-groups' && <Users className="w-4 h-4 shrink-0" />}
-                          {t.id === 'saved-chats' && <History className="w-4 h-4 shrink-0" />}
-                          <span className="text-xs font-sans tracking-tight">{t.name}</span>
-                        </div>
-                        <ChevronRight className={`w-3.5 h-3.5 transition-transform ${active ? 'translate-x-1' : 'opacity-40 group-hover:opacity-100'}`} />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                return (
+                  <div key={category}>
+                    <p className="text-[10px] font-sans font-black uppercase tracking-wider text-text-primary/70 mb-2 px-2">
+                      {displayLabel}
+                    </p>
+                    <div className="space-y-1.5">
+                      {primaryTopics.map((t) => {
+                        const active = t.id === selectedTopicId;
+                        return (
+                          <button
+                            key={t.id}
+                            onClick={() => handleSelectTopic(t)}
+                            className={`w-full text-left px-4 py-3 rounded-xl transition-all flex items-center justify-between gap-2 group ${
+                              active
+                                ? 'bg-accent text-bg-primary font-bold shadow-md shadow-accent/20 translate-x-1'
+                                : 'bg-ui-sidebar/50 hover:bg-ui-sidebar border border-ui-border text-text-primary'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {renderTopicIcon(t)}
+                              <span className="text-xs font-sans tracking-tight truncate">{t.name}</span>
+                              {t.requiresPremium && (
+                                <span
+                                  title="Requires XeJesUs Premium Profile"
+                                  className={`px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase tracking-wider inline-flex items-center gap-0.5 shrink-0 ${
+                                    active
+                                      ? 'bg-bg-primary/20 text-bg-primary'
+                                      : 'bg-amber-500/15 text-amber-500 border border-amber-500/30'
+                                  }`}
+                                >
+                                  <Star className="w-2.5 h-2.5 fill-current" />
+                                  PREMIUM
+                                </span>
+                              )}
+                            </div>
+                            <ChevronRight className={`w-3.5 h-3.5 shrink-0 transition-transform ${active ? 'translate-x-1' : 'opacity-40 group-hover:opacity-100'}`} />
+                          </button>
+                        );
+                      })}
 
-              {/* Category 4: Scholarship & Analytics */}
-              <div>
-                <p className="text-[10px] font-sans font-black uppercase tracking-wider text-text-primary/70 mb-2 px-2">
-                  Scholarship & Analytics
-                </p>
-                <div className="space-y-1.5">
-                  {AD_TOPICS.filter(t => t.category === 'Scholarship & Analytics').map(t => {
-                    const active = t.id === selectedTopicId;
-                    return (
-                      <button
-                        key={t.id}
-                        onClick={() => handleSelectTopic(t)}
-                        className={`w-full text-left px-4 py-3 rounded-xl transition-all flex items-center justify-between group ${
-                          active 
-                            ? 'bg-accent text-bg-primary font-bold shadow-md shadow-accent/20 translate-x-1' 
-                            : 'bg-ui-sidebar/50 hover:bg-ui-sidebar border border-ui-border text-text-primary'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          {t.id === 'reports-menu' && <FileText className="w-4 h-4 shrink-0" />}
-                          {t.id === 'lexicon-glossary' && <GraduationCap className="w-4 h-4 shrink-0" />}
-                          <span className="text-xs font-sans tracking-tight">{t.name}</span>
+                      {subTopics.length > 0 && (
+                        <div className="pl-4 space-y-1.5 border-l-2 border-accent/20 mt-1">
+                          {subTopics.map((t) => {
+                            const active = t.id === selectedTopicId;
+                            return (
+                              <button
+                                key={t.id}
+                                onClick={() => handleSelectTopic(t)}
+                                className={`w-full text-left px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between group text-xs ${
+                                  active
+                                    ? 'bg-accent text-bg-primary font-bold shadow-sm translate-x-1'
+                                    : 'bg-ui-card hover:bg-ui-sidebar/80 border border-ui-border/60 text-text-primary'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 truncate">
+                                  {renderTopicIcon(t, 'w-3.5 h-3.5 shrink-0')}
+                                  <span className="truncate">{t.name}</span>
+                                </div>
+                                <ChevronRight className={`w-3 h-3 shrink-0 ${active ? 'opacity-100' : 'opacity-30'}`} />
+                              </button>
+                            );
+                          })}
                         </div>
-                        <ChevronRight className={`w-3.5 h-3.5 transition-transform ${active ? 'translate-x-1' : 'opacity-40 group-hover:opacity-100'}`} />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Category 5: Sanctuary Settings & 4 Sub-Sections */}
-              <div>
-                <p className="text-[10px] font-sans font-black uppercase tracking-wider text-text-primary/70 mb-2 px-2">
-                  Sanctuary Settings & Pillars
-                </p>
-                <div className="space-y-1.5">
-                  {/* Sanctuary Settings Parent */}
-                  {AD_TOPICS.filter(t => t.id === 'sanctuary-settings').map(t => {
-                    const active = t.id === selectedTopicId;
-                    return (
-                      <button
-                        key={t.id}
-                        onClick={() => handleSelectTopic(t)}
-                        className={`w-full text-left px-4 py-3 rounded-xl transition-all flex items-center justify-between group ${
-                          active 
-                            ? 'bg-accent text-bg-primary font-bold shadow-md shadow-accent/20 translate-x-1' 
-                            : 'bg-ui-sidebar/50 hover:bg-ui-sidebar border border-ui-border text-text-primary'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <SettingsIcon className="w-4 h-4 shrink-0" />
-                          <span className="text-xs font-sans font-bold">{t.name}</span>
-                        </div>
-                        <ChevronRight className={`w-3.5 h-3.5 transition-transform ${active ? 'translate-x-1' : 'opacity-40 group-hover:opacity-100'}`} />
-                      </button>
-                    );
-                  })}
-
-                  {/* 4 Settings Sub-Items */}
-                  <div className="pl-4 space-y-1.5 border-l-2 border-accent/20 mt-1">
-                    {AD_TOPICS.filter(t => t.isSubTopic).map(t => {
-                      const active = t.id === selectedTopicId;
-                      return (
-                        <button
-                          key={t.id}
-                          onClick={() => handleSelectTopic(t)}
-                          className={`w-full text-left px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between group text-xs ${
-                            active 
-                              ? 'bg-accent text-bg-primary font-bold shadow-sm translate-x-1' 
-                              : 'bg-ui-card hover:bg-ui-sidebar/80 border border-ui-border/60 text-text-primary'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 truncate">
-                            {t.id === 'settings-profile' && <User className="w-3.5 h-3.5 shrink-0 text-accent" />}
-                            {t.id === 'settings-voices' && <Mic className="w-3.5 h-3.5 shrink-0 text-purple-400" />}
-                            {t.id === 'settings-sources' && <Library className="w-3.5 h-3.5 shrink-0 text-amber-500" />}
-                            {t.id === 'settings-canonical-link' && <Globe className="w-3.5 h-3.5 shrink-0 text-blue-400" />}
-                            <span className="truncate">{t.name}</span>
-                          </div>
-                          <ChevronRight className={`w-3 h-3 shrink-0 ${active ? 'opacity-100' : 'opacity-30'}`} />
-                        </button>
-                      );
-                    })}
+                      )}
+                    </div>
                   </div>
-                </div>
-              </div>
-
+                );
+              })}
             </div>
           </div>
         </div>
@@ -2454,8 +2581,15 @@ Created with the XeJesUs Admin Marketing & Exegesis Studio
               {/* Bottom Footer Callout */}
               <div className="relative z-10 pt-4 border-t border-current/15 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
                 <div className="space-y-0.5">
-                  <span className="text-[10px] font-sans font-black uppercase tracking-wider opacity-70">
-                    Verified Guest Mode Flow
+                  <span className="text-[10px] font-sans font-black uppercase tracking-wider opacity-75 flex items-center gap-1.5">
+                    {selectedTopic.requiresPremium ? (
+                      <>
+                        <Crown className="w-3 h-3 text-amber-400" />
+                        <span>XeJesUs Premium Profile Required</span>
+                      </>
+                    ) : (
+                      <span>Verified Sanctuary Flow</span>
+                    )}
                   </span>
                   <p className="font-sans font-bold">
                     {selectedTopic.actionCallout}
@@ -2476,10 +2610,18 @@ Created with the XeJesUs Admin Marketing & Exegesis Studio
           <div className="bg-ui-card rounded-[2rem] border border-ui-border p-6 shadow-sm space-y-4">
             <div className="flex items-center justify-between flex-wrap gap-3">
               <div className="space-y-0.5">
-                <h4 className="text-xs font-sans font-black text-accent uppercase tracking-[0.3em] flex items-center gap-2">
-                  <Copy className="w-4 h-4" />
-                  Publication Caption & Hashtags
-                </h4>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="text-xs font-sans font-black text-accent uppercase tracking-[0.3em] flex items-center gap-2">
+                    <Copy className="w-4 h-4" />
+                    Publication Caption & Hashtags
+                  </h4>
+                  {selectedTopic.requiresPremium && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-500 text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1">
+                      <Star className="w-2.5 h-2.5 fill-current" />
+                      Premium Profile Disclosure Included
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-text-primary font-medium">
                   Pre-formatted for X/Twitter, Instagram, LinkedIn, Facebook, and Church Newsletters.
                 </p>
@@ -2514,7 +2656,7 @@ Created with the XeJesUs Admin Marketing & Exegesis Studio
               <Info className="w-4 h-4 text-accent shrink-0 mt-0.5" />
               <div>
                 <span className="font-sans font-black text-text-primary uppercase tracking-wider text-[10px] block mb-0.5">
-                  Guest Mode Data Snapshot Used:
+                  {selectedTopic.requiresPremium ? 'Premium Profile Access & Snapshot:' : 'Guest Mode Data Snapshot Used:'}
                 </span>
                 <p className="text-text-primary font-medium text-[11px] leading-relaxed">
                   {selectedTopic.guestModeDataSource}
@@ -2545,9 +2687,15 @@ Created with the XeJesUs Admin Marketing & Exegesis Studio
                 <span className="px-3 py-1 rounded-full bg-ui-sidebar border border-ui-border text-text-primary text-[10px] font-mono font-bold">
                   📝 ~{currentScriptText.split(/\s+/).filter(Boolean).length} words
                 </span>
+                {selectedTopic.requiresPremium && (
+                  <span className="px-3 py-1 rounded-full bg-amber-500/20 border border-amber-500/35 text-amber-500 text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1">
+                    <Crown className="w-3 h-3" />
+                    PREMIUM PROFILE REQUIRED (STATED IN SCRIPT)
+                  </span>
+                )}
                 {isMasterTopic && (
                   <span className="px-3 py-1 rounded-full bg-amber-500/20 text-amber-500 text-[10px] font-black uppercase tracking-wider">
-                    🌟 ALL 14 SANCTUARY FEATURES INCLUDED
+                    🌟 ALL {AD_TOPICS.length} SANCTUARY FEATURES INCLUDED
                   </span>
                 )}
               </div>
@@ -3405,6 +3553,65 @@ function renderPageSectionToCanvas(
     return;
   }
 
+  // 5b. CUE CARDS (PREMIUM SCRIPTURE MEMORY DECKS)
+  if (id === 'cue-cards') {
+    // Search Bar
+    drawRoundRect(ctx, contentX, innerY, contentW, 28, 8);
+    ctx.fillStyle = pal.chipBg;
+    ctx.fill();
+    ctx.strokeStyle = pal.chipBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = pal.textPrimary;
+    ctx.font = 'italic 11px Cormorant Garamond, Georgia, serif';
+    ctx.fillText('🔍  "Where Jesus says He is God or says I Am He"   (Old & New Testaments)', contentX + 12, innerY + 18);
+
+    const colY = innerY + 36;
+    const colW = (contentW - 14) / 2;
+    const colH = Math.min(remainingH - 36, 106);
+
+    // Left: Curated Verses List
+    drawRoundRect(ctx, contentX, colY, colW, colH, 12);
+    ctx.fillStyle = pal.chipBg;
+    ctx.fill();
+    ctx.strokeStyle = pal.chipBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = pal.accentColor;
+    ctx.font = '900 9px Inter, system-ui, sans-serif';
+    ctx.fillText('MATCHED VERSES (OT & NT)', contentX + 12, colY + 18);
+    ctx.fillStyle = pal.textPrimary;
+    ctx.font = 'bold 11px Inter, system-ui, sans-serif';
+    ctx.fillText('✓  Exodus 3:14 (OT) — "I AM WHO I AM"', contentX + 12, colY + 40);
+    ctx.fillText('✓  John 8:58 (NT) — "Before Abraham was, I AM"', contentX + 12, colY + 62);
+    ctx.fillText('✓  John 10:30 (NT) — "I and the Father are one"', contentX + 12, colY + 84);
+
+    // Right: Interactive Flip Cue Card
+    const rightX = contentX + colW + 14;
+    drawRoundRect(ctx, rightX, colY, colW, colH, 12);
+    ctx.fillStyle = pal.tagBg;
+    ctx.fill();
+    ctx.strokeStyle = pal.accentColor;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = pal.accentColor;
+    ctx.font = '900 9px Inter, system-ui, sans-serif';
+    ctx.fillText('DIGITAL CUE CARD • PREMIUM PROFILE', rightX + 12, colY + 18);
+    ctx.fillStyle = pal.textPrimary;
+    ctx.font = 'bold 14px Cormorant Garamond, Georgia, serif';
+    ctx.fillText('John 8:58 • New Testament', rightX + 12, colY + 40);
+    ctx.fillStyle = pal.textSecondary;
+    ctx.font = 'italic 11px Cormorant Garamond, Georgia, serif';
+    ctx.fillText('"Before Abraham was, I AM."', rightX + 12, colY + 62);
+    ctx.fillStyle = pal.accentColor;
+    ctx.font = 'bold 10px Inter, system-ui, sans-serif';
+    ctx.fillText('↻ Flip Card  •  ✓ Track Mastery', rightX + 12, colY + 86);
+    return;
+  }
+
   // 6. STUDY GROUPS
   if (id === 'study-groups') {
     const gH = 38;
@@ -3762,32 +3969,50 @@ function renderPageSectionToCanvas(
     return;
   }
 
-  // Fallback: 4 settings hub cards
-  const cardItemW = (contentW - 14) / 2;
-  const cardItemH = 46;
-  const hubCards = [
-    'Pilgrim Profile & 3 Atmosphere Themes',
-    'Scholars Voices (AI Audio Narration)',
-    '6 Primary Sources Framework (81 Books)',
-    'Bible Canonical Link Gateways'
-  ];
+  // Sanctuary Settings Hub (4 settings cards)
+  if (id === 'sanctuary-settings') {
+    const cardItemW = (contentW - 14) / 2;
+    const cardItemH = 46;
+    const hubCards = [
+      'Pilgrim Profile & 3 Atmosphere Themes',
+      'Scholars Voices (AI Audio Narration)',
+      '6 Primary Sources Framework (81 Books)',
+      'Bible Canonical Link Gateways'
+    ];
 
-  hubCards.forEach((h, idx) => {
-    const col = idx % 2;
-    const row = Math.floor(idx / 2);
-    const hX = contentX + col * (cardItemW + 14);
-    const curHY = innerY + row * (cardItemH + 8);
+    hubCards.forEach((h, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const hX = contentX + col * (cardItemW + 14);
+      const curHY = innerY + row * (cardItemH + 8);
 
-    drawRoundRect(ctx, hX, curHY, cardItemW, cardItemH, 10);
+      drawRoundRect(ctx, hX, curHY, cardItemW, cardItemH, 10);
+      ctx.fillStyle = pal.chipBg;
+      ctx.fill();
+      ctx.strokeStyle = pal.chipBorder;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = pal.textPrimary;
+      ctx.font = 'bold 11px Inter, system-ui, sans-serif';
+      ctx.fillText(h, hX + 12, curHY + 28);
+    });
+    return;
+  }
+
+  // Dynamic fallback for any newly added Sanctuary feature
+  const dynamicDetails = topic.previewData.details.slice(0, 3);
+  dynamicDetails.forEach((detail, idx) => {
+    const rowY = innerY + idx * 36;
+    drawRoundRect(ctx, contentX, rowY, contentW, 28, 8);
     ctx.fillStyle = pal.chipBg;
     ctx.fill();
     ctx.strokeStyle = pal.chipBorder;
     ctx.lineWidth = 1;
     ctx.stroke();
-
     ctx.fillStyle = pal.textPrimary;
     ctx.font = 'bold 11px Inter, system-ui, sans-serif';
-    ctx.fillText(h, hX + 12, curHY + 28);
+    ctx.fillText(`✦  ${detail}`, contentX + 12, rowY + 18);
   });
 }
 
@@ -3931,7 +4156,9 @@ function renderAdToCanvas(
   // Top Right Badge Pill
   ctx.save();
   ctx.font = '900 13px Inter, system-ui, sans-serif';
-  const badgeTextStr = topic.badge;
+  const badgeTextStr = topic.requiresPremium && !/premium/i.test(topic.badge)
+    ? `★ PREMIUM • ${topic.badge}`
+    : topic.badge;
   const badgeMetrics = ctx.measureText(badgeTextStr);
   const badgeW = badgeMetrics.width + 36;
   const badgeH = 38;

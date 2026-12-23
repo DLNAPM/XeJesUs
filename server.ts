@@ -1934,26 +1934,30 @@ function generateThenVsNowFallback(query: string, category: string): any {
 // 12. Advertisement Video/Audio Script Generation
 app.post('/api/gemini/ad-script', async (req, res) => {
   try {
-    const { topicName, topicCategory, targetAudience, scriptType, tone, keyFeatures } = req.body;
+    const { topicName, topicCategory, targetAudience, scriptType, format, tone, customInstructions, keyFeatures, requiresPremium } = req.body;
     if (!topicName) {
       return res.status(400).json({ error: 'Topic name is required' });
     }
+
+    const premiumDirective = requiresPremium
+      ? `\n    CRITICAL ACCESS TIER REQUIREMENT:\n    - "${topicName}" can ONLY be accessed using a XeJesUs Premium Profile.\n    - You MUST explicitly state in BOTH the spoken VOICEOVER dialogue and the Call to Action that "${topicName}" requires a XeJesUs Premium Profile (do NOT claim it is free or accessible without upgrading).\n    - Include a clear [Visual: Golden "Premium Profile Required" badge] cue when mentioning access.`
+      : `\n    ACCESS TIER:\n    - Available to Pilgrims on xejesus.app (including Guest Mode preview where applicable).`;
 
     const prompt = `
     You are an award-winning creative director and biblical communications expert writing a compelling advertising script for XeJesUs (The Living Exegesis Sanctuary).
     
     Topic to Advertise: "${topicName}" (${topicCategory || 'Sanctuary Feature'})
-    Key Features & Data: "${Array.isArray(keyFeatures) ? keyFeatures.join(', ') : (keyFeatures || 'Live exegesis scrolls, original Greek/Hebrew concordance, 6 foundational sources, instant Guest Mode test drive')}"
-    Script Format: ${scriptType || '60s Video Commercial'}
+    Key Features & Data: "${Array.isArray(keyFeatures) ? keyFeatures.join(', ') : (keyFeatures || 'Live exegesis scrolls, original Greek/Hebrew concordance, 6 foundational sources, digital Cue Cards')}"
+    Script Format: ${format || scriptType || '60s Video Commercial'}
     Target Audience: ${targetAudience || 'Spiritual Seekers & Bible Students'}
-    Tone of Voice: ${tone || 'Inspiring, Reverent, Articulate'}
+    Tone of Voice: ${tone || 'Inspiring, Reverent, Articulate'}${customInstructions ? `\n    Additional Custom Instructions: ${customInstructions}` : ''}${premiumDirective}
     
     Structure the script with:
     1. A captivating Hook (0:00 - 0:08)
     2. The Problem/Desire & The Solution (XeJesUs)
-    3. Practical Demonstration using authentic Guest Mode proof (e.g. John 11:35 Lazarus tears, 153 fish, Golgotha Levant timelines, Asher Wilson 81-book Ethiopian Bible)
+    3. Practical Demonstration showcasing "${topicName}" clearly and accurately
     4. Clear How-To action step for the viewer
-    5. Compelling Call to Action (CTA) directing to xejesus.app with zero registration required.
+    5. Compelling Call to Action (CTA) directing to xejesus.app${requiresPremium ? ' and clearly stating that a XeJesUs Premium Profile is required to access this feature.' : ' with instant Guest Mode test drive.'}
     
     Include stage directions in brackets like [Visual: ...] and [Audio/Tone: ...].
     Provide the exact spoken voiceover lines clearly separated.

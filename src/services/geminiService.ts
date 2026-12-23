@@ -791,6 +791,7 @@ export async function generateAdScript(params: {
   tone?: string;
   customInstructions?: string;
   keyFeatures?: string | string[];
+  requiresPremium?: boolean;
 }): Promise<GeneratedAdScript> {
   try {
     const result = await safeFetchJson<GeneratedAdScript>('/api/gemini/ad-script', {
@@ -801,18 +802,26 @@ export async function generateAdScript(params: {
     return result;
   } catch (err: any) {
     console.error("Failed to generate ad script:", err);
+    const premiumNote = params.requiresPremium
+      ? `\n\n[ACCESS REQUIREMENT — PREMIUM PROFILE ONLY]\n[Visual: Golden "XeJesUs Premium Profile Required" badge highlights beside ${params.topicName}]\nVOICEOVER: "Please note: ${params.topicName} can only be accessed using a XeJesUs Premium Profile. Upgrade your Pilgrim profile inside the Sanctuary to unlock full access."`
+      : '';
+    const ctaText = params.requiresPremium
+      ? `Visit xejesus.app and upgrade to a XeJesUs Premium Profile to access ${params.topicName}.`
+      : "Visit xejesus.app today and test drive as guest.";
     // Graceful fallback with formatted script
     return {
-      title: `${params.topicName}: The Living Exegesis Sanctuary`,
+      title: `${params.topicName}: The Living Exegesis Sanctuary${params.requiresPremium ? ' (Premium Profile)' : ''}`,
       duration: '60 Seconds',
-      wordCount: 145,
+      wordCount: params.requiresPremium ? 175 : 145,
       hook: `What if you could understand the deepest biblical truths behind ${params.topicName} with ancient Levant history and original Greek/Hebrew roots?`,
-      fullScript: `[Visual: Illuminated screen opening xejesus.app with golden dawn glow]\n[Audio: Warm, reverent musical undertone]\n\nVOICEOVER: "What if you could understand the deepest biblical truths behind ${params.topicName}—with ancient Levant history, original Hebrew and Greek roots, and zero registration?"\n\n[Visual: Screen demonstrates one-tap 'Test Drive as Guest' entrance into Pilgrim Headquarters]\nVOICEOVER: "Welcome to XeJesUs—The Living Exegesis Sanctuary. Experience ${params.topicName} with authentic scholarship anchored in our six foundational pillars, including the complete 81-book Ethiopian Bible."\n\n[Visual: Live exegesis scrolls and historical maps on screen]\nVOICEOVER: "See how scripture connects directly to our contemporary culture and moral living today."\n\n[Visual: Transition to xejesus.app URL with golden emblem]\nVOICEOVER: "Discover the Living Word. Visit xejesus.app today, tap 'Test Drive as Guest', and step inside."`,
-      callToAction: "Visit xejesus.app today and test drive as guest.",
+      fullScript: `[Visual: Illuminated screen opening xejesus.app with golden dawn glow]\n[Audio: Warm, reverent musical undertone]\n\nVOICEOVER: "What if you could understand the deepest biblical truths behind ${params.topicName}—with ancient Levant history and original Hebrew and Greek roots?"\n\n[Visual: Screen demonstrates ${params.topicName} inside the XeJesUs Sanctuary]\nVOICEOVER: "Welcome to XeJesUs—The Living Exegesis Sanctuary. Experience ${params.topicName} with authentic scholarship anchored in our six foundational pillars, including the complete 81-book Ethiopian Bible."\n\n[Visual: Live exegesis scrolls and study workspace on screen]\nVOICEOVER: "See how scripture connects directly to our contemporary culture and moral living today."${premiumNote}\n\n[Visual: Transition to xejesus.app URL with golden emblem]\nVOICEOVER: "${ctaText}"`,
+      callToAction: ctaText,
       talkingPoints: [
         `Deep exegesis on ${params.topicName}`,
         "Anchored in 6 foundational scholarly authorities",
-        "Zero-registration instant Guest Mode access"
+        params.requiresPremium
+          ? "Requires a XeJesUs Premium Profile to access"
+          : "Zero-registration instant Guest Mode access"
       ]
     };
   }

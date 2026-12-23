@@ -99,6 +99,7 @@ import { MaintenanceConfig, AppVersionStatus, AppVersionInfo } from './types';
 import { subscribeToMaintenance } from './services/maintenanceService';
 import { checkAppVersion, subscribeToAppVersion, isUpgradeNeeded } from './services/versionService';
 import { CURRENT_APP_VERSION, getInstalledAppVersion, setInstalledAppVersion } from './config/version';
+import { SANCTUARY_NAV_FEATURES, SanctuaryIconKey } from './data/sanctuaryFeatures';
 
 const safeSessionStorage = {
   getItem(key: string): string | null {
@@ -1033,33 +1034,38 @@ export default function App() {
             { id: 'glossary', label: 'Lexicon Glossary', icon: GraduationCap },
             { id: 'settings', label: 'Sanctuary Settings', icon: SettingsIcon },
           ] : [
-            { id: 'dashboard', label: 'Exegesis Library', icon: BookOpen },
-            { 
-              id: 'inquiry', 
-              label: 'Seek the Word', 
-              icon: Search,
-              badge: isGuest ? 'READ-ONLY' : undefined,
-              onClick: isGuest ? () => setShowEnterSanctuaryModal(true) : undefined
-            },
-            { 
-              id: 'then-vs-now', 
-              label: 'Then vs Now', 
-              icon: Compass,
-              isPremiumFeature: true,
-              badge: !isPremium ? 'PREMIUM' : undefined 
-            },
-            { 
-              id: 'cue-cards', 
-              label: 'Cue Cards', 
-              icon: Layers,
-              isPremiumFeature: true,
-              badge: !isPremium ? 'PREMIUM' : undefined 
-            },
-            { id: 'groups', label: 'My Study Groups', icon: Users },
-            { id: 'saved-chats', label: 'Saved Chat Sessions', icon: History, onClick: openSavedChatSessions },
-            { id: 'reports', label: 'Reports Menu', icon: FileText, isPremiumFeature: true },
-            { id: 'glossary', label: 'Lexicon Glossary', icon: GraduationCap, isPremiumFeature: true },
-            { id: 'settings', label: 'Sanctuary Settings', icon: SettingsIcon },
+            ...SANCTUARY_NAV_FEATURES.map((feat) => {
+              const iconMap: Partial<Record<SanctuaryIconKey, any>> = {
+                'book-open': BookOpen,
+                search: Search,
+                compass: Compass,
+                layers: Layers,
+                users: Users,
+                history: History,
+                'file-text': FileText,
+                'graduation-cap': GraduationCap,
+                settings: SettingsIcon,
+              };
+              const IconComp = iconMap[feat.iconKey] || BookOpen;
+              return {
+                id: feat.pageId,
+                label: feat.label,
+                icon: IconComp,
+                isPremiumFeature: feat.isPremiumFeature || undefined,
+                badge:
+                  feat.pageId === 'inquiry' && isGuest
+                    ? 'READ-ONLY'
+                    : (feat.pageId === 'then-vs-now' || feat.pageId === 'cue-cards') && !isPremium
+                    ? 'PREMIUM'
+                    : undefined,
+                onClick:
+                  feat.pageId === 'inquiry' && isGuest
+                    ? () => setShowEnterSanctuaryModal(true)
+                    : feat.pageId === 'saved-chats'
+                    ? openSavedChatSessions
+                    : undefined,
+              };
+            }),
             ...(isAdmin ? [{ 
               id: 'admin', 
               label: 'Admin Cabinet', 

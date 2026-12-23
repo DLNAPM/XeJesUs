@@ -1,3 +1,9 @@
+import {
+  SANCTUARY_STUDIO_REGISTRY,
+  isPremiumSanctuaryTopic,
+  ensurePremiumScriptNotice,
+} from './sanctuaryFeatures';
+
 export type ScriptFormat = '60s-commercial' | '30s-reel' | '2m-tutorial' | 'podcast-radio' | 'master-commercial';
 export type TargetAudience = 'general-seekers' | 'pastors-leaders' | 'youth-students' | 'scholars-seminary';
 export type ScriptTone = 'inspiring-pastoral' | 'scholarly-deep' | 'dynamic-modern';
@@ -19,48 +25,55 @@ export interface AdScriptItem {
   keyFeaturesSummary: string[];
   fullScript: string;
   callToAction: string;
+  requiresPremium?: boolean;
 }
+
+const TOTAL_SANCTUARY_FEATURES = SANCTUARY_STUDIO_REGISTRY.length;
+const PREMIUM_FEATURE_NAMES = SANCTUARY_STUDIO_REGISTRY
+  .filter((f) => f.requiresPremium)
+  .map((f) => f.name);
 
 export const MASTER_ALL_FEATURES_SCRIPT: AdScriptItem = {
   topicId: 'master-all-features',
-  topicName: 'Complete XeJesUs Sanctuary (All 14 Features)',
+  topicName: `Complete XeJesUs Sanctuary (All ${TOTAL_SANCTUARY_FEATURES} Features)`,
   title: 'Master Commercial: The Complete Living Exegesis Sanctuary',
   format: 'master-commercial',
   durationEstimate: '90 - 120 Seconds',
-  wordCount: 260,
-  hook: 'What if you could study the Bible not through speculation, but through 2,000 years of verified history, original Hebrew and Greek roots, and ancient apostolic manuscripts—all in one place?',
+  wordCount: 295,
+  hook: 'What if you could study the Bible not through speculation, but through 2,000 years of verified history, original Hebrew and Greek roots, digital scripture Cue Cards, and ancient apostolic manuscripts—all in one place?',
   keyFeaturesSummary: [
     'One-Tap Guest Mode (No registration required)',
     'Pilgrim Dashboard & Pre-loaded exegesis scrolls (Lazarus & 153 Fish)',
     '6 Foundational Sources including Asher Wilson\'s 81-book Ethiopian Bible',
-    'Then vs Now: Levant antiquity vs 21st century living',
-    'Interactive Lexicon (Hebrew, Greek, Ge\'ez roots) & Scholar Voice Narration'
+    'Digital Cue Cards: Search Old & New Testament subjects and memorize verses (Premium Profile)',
+    'Then vs Now, Reports Menu & Interactive Lexicon Glossary (Premium Profile)',
+    'Extendable & Renamable Saved Chat Sessions + Scholar Voice Narration',
   ],
-  callToAction: 'Visit xejesus.app today, tap "Test Drive as Guest", and step into the Living Sanctuary.',
+  callToAction: 'Visit xejesus.app today, tap "Test Drive as Guest", or upgrade to a XeJesUs Premium Profile to unlock every Sanctuary study tool.',
   fullScript: `[0:00 - 0:12] THE HOOK
-[Visual: Ambient cinematic shot of antique open codex illuminated by warm golden morning light. The mobile screen transitions smoothly into the xejesus.app interface]
+[Visual: Ambient cinematic shot of antique open codex illuminated by warm golden morning light. The desktop/tablet screen transitions smoothly into the xejesus.app interface]
 [Audio: Reverent, stirring orchestral cello and soft piano chord]
 VOICEOVER: "What if you could study the Bible not through personal opinion or surface translations—but through original Hebrew and Greek roots, verified Levant history, and 2,000 years of apostolic wisdom?"
 
-[0:12 - 0:30] ZERO-FRICTION ENTRY & DASHBOARD
+[0:12 - 0:28] ZERO-FRICTION ENTRY & DASHBOARD
 [Visual: Screen captures user tapping 'Test Drive as Guest' on the Landing Page. The Pilgrim Headquarters dashboard loads instantly, displaying recent seekings like John 11:35 and John 21:11]
-VOICEOVER: "Welcome to XeJesUs—The Living Exegesis Sanctuary. You don't need a credit card or complicated sign-up. Tap 'Test Drive as Guest' and step directly into your study headquarters, pre-loaded with authentic exegesis scrolls."
+VOICEOVER: "Welcome to XeJesUs—The Living Exegesis Sanctuary. Tap 'Test Drive as Guest' to explore pre-loaded exegesis scrolls right away, or sign in to build your personal study archive across all ${TOTAL_SANCTUARY_FEATURES} Sanctuary features."
 
-[0:30 - 0:50] 6-SOURCE CANONICAL ARCHIVE & ETHIOPIAN BIBLE
+[0:28 - 0:46] 6-SOURCE CANONICAL ARCHIVE & ETHIOPIAN BIBLE
 [Visual: User clicks into the Exegesis Library scroll. The screen reveals the 6 Primary Foundational Sources framework, zooming into Source II: Asher Wilson's Complete Ethiopian Bible with 81 books]
 VOICEOVER: "Every seeking is synthesized from six authoritative pillars: Canonical Scriptures, Early Church Fathers, archaeological records, and Asher Wilson's Complete 81-Book Ethiopian Bible—preserving Enoch and Jubilees in English."
 
-[0:50 - 1:12] THEN VS NOW & LINGUISTIC LEXICON
-[Visual: Split-screen comparative slider showing Herodian Jerusalem at Golgotha in 33 A.D. alongside modern Holy Sepulchre GPS locations. Then taps into Lexicon Glossary highlighting 'Hesed' in Hebrew and 'Makarios' in Greek]
-VOICEOVER: "Explore 'Then vs Now' to bridge ancient Near Eastern history with today's moral dilemmas. Dive into the Lexicon Glossary to uncover Strong's concordance roots in Hebrew, Aramaic, and Koine Greek."
+[0:46 - 1:12] PREMIUM PROFILE TOOLS: CUE CARDS, THEN VS NOW & LEXICON
+[Visual: Split montage showing Cue Cards searching "Where Jesus says I Am" across Old & New Testaments and flipping digital study cards, Then vs Now comparing 33 A.D. Golgotha with modern Jerusalem, Reports analytics, and Lexicon Glossary highlighting Hebrew 'Hesed' and Greek 'Makarios'. Radiant gold badge reads: "Premium Profile Required"]
+VOICEOVER: "With a XeJesUs Premium Profile, unlock our deepest mastery tools: search any biblical subject across Old and New Testaments to build digital Cue Cards for scripture memorization, explore 'Then vs Now' timelines, track canonical balance in Reports, and highlight any word to save its Hebrew or Greek root to your Lexicon Glossary."
 
-[1:12 - 1:28] COMMUNITY, SCHOLAR VOICES & CHAT
-[Visual: Shows 'Bethany Study Circle' communion sharing exegesis scrolls, followed by the AI Scholar voice playing in the voice of C.S. Lewis and Charles Spurgeon]
-VOICEOVER: "Gather with fellow believers in Study Groups, consult your 24/7 AI Theologian chat, and listen to exegesis scrolls narrated in renowned scholar personas."
+[1:12 - 1:30] COMMUNITY, EXTENDABLE SAVED CHATS & SCHOLAR VOICES
+[Visual: Shows 'Bethany Study Circle' communion sharing scrolls, extending and renaming a Saved Chat Session, and playing Scholar Voice narration]
+VOICEOVER: "Gather with fellow believers in Study Groups, extend and rename your Saved Chat Sessions with the Sanctuary Scholar anytime, and listen to studies read aloud in renowned scholar voices."
 
-[1:28 - 1:40] CALL TO ACTION & OUTRO
-[Visual: Elegant golden sanctuary emblem shines against obsidian black. xejesus.app URL displayed in bold Cormorant Garamond typography]
-VOICEOVER: "Travel through the text to discover Jesus' true intentions for Us today. Visit xejesus.app right now, tap 'Test Drive as Guest', and begin your sacred journey."`
+[1:30 - 1:45] CALL TO ACTION & OUTRO
+[Visual: Elegant golden sanctuary emblem shines against obsidian black. xejesus.app URL displayed in bold Cormorant Garamond typography; caption notes Premium Profile tools: ${PREMIUM_FEATURE_NAMES.join(', ')}]
+VOICEOVER: "Travel through the text to discover Jesus' true intentions for Us today. Visit xejesus.app—best experienced on desktop or tablet—tap 'Test Drive as Guest', and upgrade to a Premium Profile whenever you are ready to unlock the complete Sanctuary."`
 };
 
 export const TOPIC_SCRIPTS: Record<string, {
@@ -1533,8 +1546,218 @@ Read the Greek and Hebrew exegesis in XeJesUs, and cross-reference the full chap
 
 Test drive it today in Guest Mode at X-E-J-E-S-U-S dot app. That's xejesus.app."`
     }
+  },
+
+  'cue-cards': {
+    '60s-commercial': {
+      topicId: 'cue-cards',
+      topicName: 'Cue Cards',
+      title: 'Cue Cards: Hide God\'s Word in Your Heart (Premium Profile)',
+      format: '60s-commercial',
+      durationEstimate: '58 Seconds',
+      wordCount: 155,
+      requiresPremium: true,
+      hook: 'Ever wanted every Old and New Testament verse on a biblical subject—ready to study and memorize in one click?',
+      keyFeaturesSummary: [
+        'Search any theological subject across Old & New Testaments (e.g., where Jesus says "I Am" / He is God)',
+        'Review curated scripture matches with testament badges and study context',
+        'One-click digital Cue Card deck creation with interactive flip study & mastery tracking',
+        'Exclusive access: Requires a XeJesUs Premium Profile'
+      ],
+      callToAction: 'Upgrade to a XeJesUs Premium Profile at xejesus.app to unlock Cue Cards.',
+      fullScript: `[0:00 - 0:08] HOOK
+[Visual: A Pilgrim types "Where Jesus says He is God or I Am He" into the XeJesUs Cue Cards subject search bar]
+[Audio: Crisp harp swell and warm contemplative strings]
+VOICEOVER: "Ever wanted every Old and New Testament verse on a specific biblical subject—ready to study and memorize in one click?"
+
+[0:08 - 0:26] CROSS-TESTAMENT VERSE DISCOVERY
+[Visual: Results populate instantly showing Exodus 3:14, Isaiah 43:10-11, John 8:58, John 10:30, and John 18:5-6 with Old & New Testament badges]
+VOICEOVER: "Meet 'Cue Cards' inside XeJesUs. Enter any subject—like where Jesus declares 'I AM'—and immediately receive curated verses across both the Old and New Testaments."
+
+[0:26 - 0:44] INTERACTIVE DIGITAL CUE CARDS
+[Visual: User clicks "Create Digital Cue Cards". Sleek 3D flashcards appear; card flips smoothly from "John 8:58" to reveal the full verse, connection note, and a "Mastered" checkmark]
+VOICEOVER: "Satisfied with the list? Tap 'Create Digital Cue Cards' to turn those verses into an interactive study deck. Flip cards, listen aloud, track mastery, and hide scripture deep in your heart."
+
+[0:44 - 0:58] PREMIUM ACCESS & CALL TO ACTION
+[Visual: Radiant golden Premium Profile emblem appears beside the Cue Cards deck & xejesus.app URL]
+VOICEOVER: "Please note: Cue Cards can only be accessed using a XeJesUs Premium Profile. Visit xejesus.app and upgrade your Pilgrim profile today to unlock digital Cue Cards."`
+    },
+    '30s-reel': {
+      topicId: 'cue-cards',
+      topicName: 'Cue Cards',
+      title: '30s Reel: Turn Any Bible Topic into Digital Study Cue Cards (Premium)',
+      format: '30s-reel',
+      durationEstimate: '30 Seconds',
+      wordCount: 84,
+      requiresPremium: true,
+      hook: 'Watch how XeJesUs turns any Bible topic into digital memorization Cue Cards in seconds!',
+      keyFeaturesSummary: [
+        'Old & New Testament subject verse search',
+        'One-tap digital flip Cue Cards',
+        'Exclusively available with a XeJesUs Premium Profile'
+      ],
+      callToAction: 'Unlock Cue Cards with a XeJesUs Premium Profile at xejesus.app.',
+      fullScript: `[0:00 - 0:06] HOOK
+[Visual: Fast typing "Where Jesus says I Am He" in the Cue Cards search box]
+VOICEOVER: "Watch how XeJesUs turns any Bible topic into digital Cue Cards in seconds!"
+
+[0:06 - 0:20] FEATURE DEMO
+[Visual: Old & New Testament verses appear (Exodus 3:14, John 8:58, John 10:30) -> tap "Create Digital Cue Cards" -> sleek card flips to reveal verse & "Mark Mastered"]
+VOICEOVER: "Search a subject across Old and New Testaments, review the verses, and tap once to build interactive flip Cue Cards to store God's Word in your heart!"
+
+[0:20 - 0:30] PREMIUM PROFILE CTA
+[Visual: Gold badge: "Premium Profile Required" + xejesus.app]
+VOICEOVER: "Cue Cards can only be accessed with a XeJesUs Premium Profile—upgrade at xejesus.app today!"`
+    },
+    '2m-tutorial': {
+      topicId: 'cue-cards',
+      topicName: 'Cue Cards',
+      title: '2-Minute Walkthrough: Building Scripture Memorization Decks with Cue Cards (Premium)',
+      format: '2m-tutorial',
+      durationEstimate: '115 Seconds',
+      wordCount: 278,
+      requiresPremium: true,
+      hook: 'Let’s walk through how Premium Pilgrims search any biblical subject and create digital Cue Cards in XeJesUs.',
+      keyFeaturesSummary: [
+        'Accessing Cue Cards with a XeJesUs Premium Profile',
+        'Searching Old & New Testament subjects and selecting preferred translation',
+        'Reviewing and selecting verses before generating digital Cue Cards',
+        'Flipping cards, shuffling, listening aloud, and saving mastery progress'
+      ],
+      callToAction: 'Upgrade to a XeJesUs Premium Profile at xejesus.app to build your own Cue Card decks.',
+      fullScript: `[0:00 - 0:20] PREMIUM ACCESS OVERVIEW
+[Visual: Desktop view of XeJesUs sidebar clicking "Cue Cards" with its golden Premium Star indicator]
+VOICEOVER: "Welcome to our walkthrough of XeJesUs Cue Cards. First, please note that Cue Cards can only be accessed using a XeJesUs Premium Profile. Once your Premium Profile is active, select Cue Cards from the Sanctuary menu."
+
+[0:20 - 0:50] SEARCHING A BIBLICAL SUBJECT
+[Visual: Typing "Where Jesus says He is God or says I am He" with "Both Testaments" selected]
+VOICEOVER: "Enter any subject or question you want to memorize scripture around—for instance, passages where Jesus declares 'I Am' or affirms His divinity. Choose Both Testaments, Old Testament, or New Testament, then click Search Verses."
+
+[0:50 - 1:20] CURATING & CREATING DIGITAL CUE CARDS
+[Visual: Curated list of verses loads with checkboxes; user reviews Exodus 3:14, John 8:58, and Colossians 2:9, then clicks "Create Digital Cue Cards"]
+VOICEOVER: "XeJesUs returns a curated list of matching verses with context notes explaining how each passage connects to your subject. Review the list, uncheck or keep the verses you want, and click 'Create Digital Cue Cards'."
+
+[1:20 - 1:45] STUDYING & MASTERING IN YOUR HEART
+[Visual: Interactive Cue Card deck view: flipping cards, clicking Shuffle, clicking Read Aloud, and marking cards Mastered]
+VOICEOVER: "Your digital deck is saved directly to your Sanctuary. Flip each card to test your recall, shuffle the order, listen with Scholar Voices, and mark verses as mastered as you treasure them in your heart."
+
+[1:45 - 2:00] CLOSING CTA
+[Visual: Gold "Premium Profile Required" callout alongside xejesus.app]
+VOICEOVER: "Remember, Cue Cards requires a XeJesUs Premium Profile. Visit xejesus.app on desktop or tablet and upgrade to begin building your scripture memory library."`
+    },
+    'podcast-radio': {
+      topicId: 'cue-cards',
+      topicName: 'Cue Cards',
+      title: 'Radio Spot: Scripture Written on the Heart with Cue Cards (Premium Profile)',
+      format: 'podcast-radio',
+      durationEstimate: '60 Seconds',
+      wordCount: 148,
+      requiresPremium: true,
+      hook: 'Have you ever wished you could recall the exact Old and New Testament verses on a vital biblical subject from memory?',
+      keyFeaturesSummary: [
+        'Cross-Testament subject search',
+        'Interactive digital Cue Cards for scripture memory',
+        'Exclusively available with a XeJesUs Premium Profile'
+      ],
+      callToAction: 'Upgrade to a XeJesUs Premium Profile at xejesus.app.',
+      fullScript: `"Have you ever wished you could recall the exact Old and New Testament verses on a vital biblical subject right from memory?
+
+With the new Cue Cards studio inside XeJesUs, you can search any topic—like every passage where Jesus declares 'I Am'—and immediately receive a curated list of related scriptures across both Testaments.
+
+When you are satisfied with the list, one click transforms those verses into interactive digital Cue Cards. Flip each card to test your recall, track which verses you have mastered, and save your study decks directly inside your Sanctuary.
+
+Please note: Cue Cards is an exclusive feature that can only be accessed using a XeJesUs Premium Profile.
+
+Visit X-E-J-E-S-U-S dot app today and upgrade to a Premium Profile to start hiding God's Word in your heart."`
+    }
   }
 };
+
+function buildDynamicFallbackScript(
+  topicId: string,
+  topicName: string,
+  format: ScriptFormat,
+  summary: string,
+  talkingPoints: string[],
+  requiresPremium: boolean
+): AdScriptItem {
+  const points = talkingPoints.length > 0 ? talkingPoints : [summary];
+  const accessLine = requiresPremium
+    ? `Please note: ${topicName} can only be accessed using a XeJesUs Premium Profile. Upgrade your Pilgrim profile inside the Sanctuary to unlock full access.`
+    : `Explore ${topicName} right inside XeJesUs—the Living Exegesis Sanctuary.`;
+  const cta = requiresPremium
+    ? `Upgrade to a XeJesUs Premium Profile at xejesus.app to access ${topicName}.`
+    : `Visit xejesus.app today to explore ${topicName}.`;
+
+  let fullScript = '';
+  let durationEstimate = '58 Seconds';
+
+  if (format === '30s-reel') {
+    durationEstimate = '30 Seconds';
+    fullScript = `[0:00 - 0:06] HOOK
+[Visual: Dynamic showcase of ${topicName} inside XeJesUs]
+VOICEOVER: "Discover how ${topicName} inside XeJesUs elevates your scripture study!"
+
+[0:06 - 0:20] FEATURE HIGHLIGHT
+[Visual: Walkthrough of ${points[0]}]
+VOICEOVER: "${summary}. ${points.slice(0, 2).join('. ')}."
+
+[0:20 - 0:30] CALL TO ACTION
+[Visual: xejesus.app emblem${requiresPremium ? ' + Gold Premium Profile Required badge' : ''}]
+VOICEOVER: "${accessLine} Visit xejesus.app today!"`;
+  } else if (format === '2m-tutorial') {
+    durationEstimate = '115 Seconds';
+    fullScript = `[0:00 - 0:25] INTRODUCTION
+[Visual: Opening ${topicName} from the XeJesUs Sanctuary navigation menu${requiresPremium ? ' (golden Premium Star indicator)' : ''}]
+VOICEOVER: "Welcome to our guided walkthrough of ${topicName} in XeJesUs. ${summary}."
+
+[0:25 - 1:15] STEP-BY-STEP HIGHLIGHTS
+[Visual: Demonstrating key capabilities on screen]
+VOICEOVER: "${points.map((p, i) => `Step ${i + 1}: ${p}.`).join(' ')}"
+
+[1:15 - 1:55] ACCESS & CLOSING
+[Visual: Sanctuary finish screen with xejesus.app]
+VOICEOVER: "${accessLine} ${cta}"`;
+  } else if (format === 'podcast-radio') {
+    durationEstimate = '60 Seconds';
+    fullScript = `"Looking to go deeper in your understanding of scripture? Meet ${topicName} inside XeJesUs—The Living Exegesis Sanctuary.
+
+${summary}. ${points.join('. ')}.
+
+${accessLine}
+
+Discover XeJesUs today at X-E-J-E-S-U-S dot app. That's xejesus.app."`;
+  } else {
+    fullScript = `[0:00 - 0:10] HOOK
+[Visual: Illuminated XeJesUs workspace opening ${topicName}]
+[Audio: Warm, reverent strings]
+VOICEOVER: "Ready to experience deeper clarity in your scripture study? Meet ${topicName} in XeJesUs."
+
+[0:10 - 0:35] KEY CAPABILITIES
+[Visual: Live walkthrough highlighting: ${points.join(' • ')}]
+VOICEOVER: "${summary}. ${points.slice(0, 2).join('. ')}."
+
+[0:35 - 0:58] ACCESS & CALL TO ACTION
+[Visual: xejesus.app logo${requiresPremium ? ' with golden "Premium Profile Required" badge' : ''}]
+VOICEOVER: "${accessLine} ${cta}"`;
+  }
+
+  return {
+    topicId,
+    topicName,
+    title: `${topicName}: ${summary}${requiresPremium ? ' (Premium Profile)' : ''}`,
+    format,
+    durationEstimate,
+    wordCount: fullScript.split(/\s+/).filter(Boolean).length,
+    hook: `Discover how ${topicName} brings scholarly clarity to your daily scripture study.`,
+    keyFeaturesSummary: requiresPremium && !points.some((p) => /premium/i.test(p))
+      ? [...points, 'Requires a XeJesUs Premium Profile']
+      : points,
+    fullScript,
+    callToAction: cta,
+    requiresPremium,
+  };
+}
 
 export function getScriptForTopic(
   topicId: string,
@@ -1544,11 +1767,47 @@ export function getScriptForTopic(
     return MASTER_ALL_FEATURES_SCRIPT;
   }
 
+  const registryEntry = SANCTUARY_STUDIO_REGISTRY.find((f) => f.id === topicId);
+  const requiresPremium = registryEntry ? registryEntry.requiresPremium : isPremiumSanctuaryTopic(topicId);
+  const topicName = registryEntry?.name || topicId;
+
   const topicGroup = TOPIC_SCRIPTS[topicId];
+  let baseScript: AdScriptItem;
+
   if (!topicGroup) {
-    return MASTER_ALL_FEATURES_SCRIPT;
+    baseScript = buildDynamicFallbackScript(
+      topicId,
+      topicName,
+      format,
+      registryEntry?.summary || 'Live XeJesUs Sanctuary capability',
+      registryEntry?.defaultTalkingPoints || [],
+      requiresPremium
+    );
+  } else {
+    const targetFormat = format as keyof typeof topicGroup;
+    baseScript = topicGroup[targetFormat] || topicGroup['60s-commercial'];
   }
 
-  const targetFormat = format as keyof typeof topicGroup;
-  return topicGroup[targetFormat] || topicGroup['60s-commercial'];
+  // Always enforce Premium Profile disclosure in Production Scripts for Premium-only features
+  if (requiresPremium) {
+    const updatedFullScript = ensurePremiumScriptNotice(baseScript.fullScript, baseScript.topicName || topicName, true);
+    const hasPremiumSummary = baseScript.keyFeaturesSummary.some((k) => /premium\s+profile/i.test(k));
+    const updatedSummary = hasPremiumSummary
+      ? baseScript.keyFeaturesSummary
+      : [...baseScript.keyFeaturesSummary, 'Requires a XeJesUs Premium Profile to access'];
+    const updatedCta = /premium\s+profile/i.test(baseScript.callToAction)
+      ? baseScript.callToAction
+      : `${baseScript.callToAction} (Requires a XeJesUs Premium Profile.)`;
+
+    return {
+      ...baseScript,
+      requiresPremium: true,
+      fullScript: updatedFullScript,
+      wordCount: updatedFullScript.split(/\s+/).filter(Boolean).length,
+      keyFeaturesSummary: updatedSummary,
+      callToAction: updatedCta,
+    };
+  }
+
+  return baseScript;
 }
